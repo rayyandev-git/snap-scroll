@@ -4588,20 +4588,25 @@
     tourIndex = Math.max(0, Math.min(TOUR_STEPS.length - 1, idx));
     const step = TOUR_STEPS[tourIndex];
 
-    // Preview the More Tools menu gently on Step 2 so users literally see what's inside!
+    // Preview the More Tools menu RIGHT beside the 3-dots button, ABOVE the spotlight backdrop!
     const moreMenu = $('moreToolsMenu');
-    if (moreMenu) {
-      if (step.openMore) {
-        moreMenu.style.display = 'flex';
-        gsap.fromTo(moreMenu, { opacity: 0, x: -6 }, { opacity: 1, x: 0, duration: 0.25, ease: 'power2.out' });
-      } else {
-        moreMenu.style.display = 'none';
-      }
-    }
-
     const target = document.querySelector(step.selector);
     const pad = 7;
     const rect = target ? target.getBoundingClientRect() : { left: window.innerWidth / 2 - 40, top: window.innerHeight / 2 - 20, width: 80, height: 40, right: window.innerWidth / 2 + 40, bottom: window.innerHeight / 2 + 20 };
+
+    if (moreMenu) {
+      if (step.openMore) {
+        moreMenu.style.display = 'flex';
+        moreMenu.style.left = `${rect.right + 14}px`;
+        moreMenu.style.bottom = `${Math.max(18, window.innerHeight - rect.bottom)}px`;
+        moreMenu.style.top = 'auto';
+        moreMenu.style.zIndex = '951';
+        gsap.fromTo(moreMenu, { opacity: 0, x: -8, scale: 0.96 }, { opacity: 1, x: 0, scale: 1, duration: 0.24, ease: 'back.out(1.6)' });
+      } else {
+        moreMenu.style.display = 'none';
+        moreMenu.style.zIndex = '';
+      }
+    }
 
     const spotLeft = Math.max(4, rect.left - pad);
     const spotTop = Math.max(4, rect.top - pad);
@@ -4638,7 +4643,7 @@
     if (step.openMore && moreMenu) {
       const mr = moreMenu.getBoundingClientRect();
       cLeft = mr.right + 14;
-      cTop = Math.max(16, mr.top);
+      cTop = Math.max(16, mr.bottom - cardH);
     } else if (step.place === 'bottom') {
       cLeft = rect.left + rect.width / 2 - cardW / 2;
       cTop = rect.bottom + 16;
@@ -4669,7 +4674,10 @@
     if (!tourActive) return;
     tourActive = false;
     const moreMenu = $('moreToolsMenu');
-    if (moreMenu) moreMenu.style.display = 'none';
+    if (moreMenu) {
+      moreMenu.style.display = 'none';
+      moreMenu.style.zIndex = '';
+    }
     const overlay = $('tourOverlay');
     try { chrome.storage.local.set({ snapTourDone: true }); } catch {}
     if (overlay) {
