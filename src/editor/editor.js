@@ -2935,6 +2935,111 @@
       return false;
     };
 
+    const setUpdateModalProgress = (pct, title, sub, state = 'loading') => {
+      const modal = $('updateModal');
+      modal.style.display = 'flex';
+      const icon = $('updIcon');
+      icon.className = 'upd-icon';
+      if (state === 'ok') {
+        gsap.killTweensOf(icon);
+        gsap.set(icon, { rotation: 0 });
+        icon.classList.add('ok');
+        icon.textContent = '✓';
+      } else if (state === 'err') {
+        gsap.killTweensOf(icon);
+        gsap.set(icon, { rotation: 0 });
+        icon.classList.add('err');
+        icon.textContent = '↺';
+      } else {
+        icon.textContent = '↻';
+        gsap.to(icon, { rotation: 360, duration: 1, repeat: -1, ease: 'none' });
+      }
+      if (title) $('updTitle').textContent = title;
+      if (sub) $('updSub').textContent = sub;
+      $('updPct').textContent = `${Math.round(pct)}%`;
+      gsap.to($('updFill'), { width: `${Math.max(0, Math.min(100, pct))}%`, duration: 0.25, ease: 'power2.out' });
+    };
+
+    const runGuidedUpdate = async (latestTag, zipUrl) => {
+      const modal = $('updateModal');
+      $('updActions').style.display = 'none';
+      modal.style.display = 'flex';
+      gsap.fromTo('.update-dialog', { scale: 0.92, opacity: 0, y: 12 }, { scale: 1, opacity: 1, y: 0, duration: 0.24, ease: 'back.out(1.7)' });
+
+      // Step 1: Backup current settings for safe rollback
+      let backupSnapshot = null;
+      try {
+        setUpdateModalProgress(12, `Updating to ${latestTag}...`, 'Backing up your settings & preferences...');
+        backupSnapshot = await SnapStorage.getSettings();
+        await chrome.storage.local.set({ settingsBackup: { ts: Date.now(), settings: backupSnapshot } });
+
+        // Step 2: Stream-download release ZIP with live % progress
+        setUpdateModalProgress(24, `Downloading ${latestTag}...`, 'Fetching package from GitHub...');
+        const dlResp = await fetch(zipUrl, { cache: 'no-store' });
+        if (!dlResp.ok) throw new Error(`Download failed (HTTP ${dlResp.status})`);
+
+        const total = Number(dlResp.headers.get('content-length')) || 0;
+        const reader = dlResp.body.getReader();
+        const chunks = [];
+        let received = 0;
+
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          chunks.push(value);
+          received += value.length;
+          const frac = total > 0 ? received / total : Math.min(0.9, received / 350000);
+          const pct = 24 + Math.round(frac * 62);
+          setUpdateModalProgress(
+            pct,
+            `Downloading ${latestTag}...`,
+            `${SnapStorage.formatBytes(received)} received${total ? ` of ${SnapStorage.formatBytes(total)}` : ''}...`
+          );
+        }
+
+        // Step 3: Save ZIP safely to Downloads
+        setUpdateModalProgress(92, 'Saving update package...', 'Finishing up...');
+        const blob = new Blob(chunks, { type: 'application/zip' });
+        const blobUrl = URL.createObjectURL(blob);
+        safeDownload(blobUrl, `SnapScroll-${cleanFileBase(latestTag)}.zip`);
+        setTimeout(() => URL.revokeObjectURL(blobUrl), 8000);
+
+        setUpdateModalProgress(
+          100,
+          `${latestTag} Ready!`,
+          'ZIP downloaded! Extract & replace your SnapScroll folder, then click Reload Extension below to refresh.',
+          'ok'
+        );
+        $('updReloadBtn').style.display = 'inline-flex';
+        $('updActions').style.display = 'flex';
+      } catch (err) {
+        // Automatic rollback of settings snapshot on failure
+        if (backupSnapshot) {
+          await SnapStorage.saveSettings(backupSnapshot).catch(() => {});
+        }
+        setUpdateModalProgress(
+          0,
+          'Update Failed — Rolled Back',
+          `Safe rollback complete (your settings & data are untouched). Reason: ${err?.message || 'Network error'}`,
+          'err'
+        );
+        $('updReloadBtn').style.display = 'none';
+        $('updActions').style.display = 'flex';
+      }
+    };
+
+    if ($('updCloseBtn')) {
+      $('updCloseBtn').addEventListener('click', () => {
+        gsap.killTweensOf($('updIcon'));
+        $('updateModal').style.display = 'none';
+      });
+    }
+    if ($('updReloadBtn')) {
+      $('updReloadBtn').addEventListener('click', () => {
+        chrome.runtime.reload();
+      });
+    }
+
     const updBtn = $('checkUpdateBtn');
     if (updBtn) {
       updBtn.addEventListener('click', async () => {
@@ -2947,6 +3052,7 @@
         try {
           let latest = null;
           let downloadUrl = 'https://github.com/rayyandev-git/snap-scroll/releases/latest';
+          let zipUrl = 'https://github.com/rayyandev-git/snap-scroll/archive/refs/heads/main.zip';
           let lastErr = '';
 
           // 1) Try published GitHub Releases
@@ -2959,6 +3065,7 @@
               const data = await resp.json();
               latest = data.tag_name || data.name;
               downloadUrl = data.html_url || downloadUrl;
+              zipUrl = data.zipball_url || `https://github.com/rayyandev-git/snap-scroll/archive/refs/tags/${encodeURIComponent(latest)}.zip`;
             } else if (resp.status !== 404) {
               lastErr = `GitHub API HTTP ${resp.status}`;
             }
@@ -2980,6 +3087,7 @@
                     .map((t) => t.name)
                     .sort((a, b) => (isNewerVersion(a, b) ? -1 : isNewerVersion(b, a) ? 1 : 0))[0];
                   downloadUrl = `https://github.com/rayyandev-git/snap-scroll/archive/refs/tags/${encodeURIComponent(latest)}.zip`;
+                  zipUrl = downloadUrl;
                 }
               }
             } catch {}
@@ -2996,6 +3104,7 @@
                 if (rawManifest?.version) {
                   latest = `v${rawManifest.version}`;
                   downloadUrl = 'https://github.com/rayyandev-git/snap-scroll/archive/refs/heads/main.zip';
+                  zipUrl = downloadUrl;
                 }
               }
             } catch (e) {
@@ -3012,10 +3121,14 @@
           }
 
           if (isNewerVersion(latest, curVer)) {
-            statusEl.textContent = `Update ${latest} available! Download & reload in Chrome.`;
-            linkEl.href = downloadUrl;
-            linkEl.textContent = `Download ${latest} →`;
+            statusEl.textContent = `Update ${latest} available!`;
+            linkEl.href = '#';
+            linkEl.textContent = `Update to ${latest} (with progress) →`;
             linkEl.style.display = 'inline-flex';
+            linkEl.onclick = (ev) => {
+              ev.preventDefault();
+              runGuidedUpdate(latest, zipUrl);
+            };
             showToast(`Update ${latest} available!`);
           } else {
             statusEl.textContent = `You are up to date (v${curVer}).`;

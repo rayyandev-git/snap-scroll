@@ -950,6 +950,23 @@
       </div>
     </main>
 
+    <!-- Update Progress / Rollback Modal -->
+    <div class="modal-backdrop" id="updateModal" style="display:none">
+      <div class="update-dialog">
+        <div class="upd-icon" id="updIcon">↻</div>
+        <h3 id="updTitle">Updating SnapScroll...</h3>
+        <p id="updSub">Preparing safe backup before downloading...</p>
+        <div class="upd-pct" id="updPct">0%</div>
+        <div class="upd-track">
+          <div class="upd-fill" id="updFill"></div>
+        </div>
+        <div class="upd-actions" id="updActions" style="display:none">
+          <button class="btn ghost sm" id="updCloseBtn">Close</button>
+          <button class="btn primary sm" id="updReloadBtn">Reload Extension</button>
+        </div>
+      </div>
+    </div>
+
     <!-- Toast -->
     <div class="toast" id="toast" style="display:none"></div>
   </div>
