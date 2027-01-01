@@ -26,7 +26,9 @@
   let activeReelPlatform = '';
   let activeVideoEl = null;
   let activeVideoLastTime = 0;
+  let activeVideoMaxTime = 0;
   let activeReelLastSent = Date.now();
+  let lastReplaySentTs = 0;
 
   // Floating Cartoon Counter Pill state (Shadow DOM isolated, ~2 KB, zero video files!)
   let pillDismissed = false;
@@ -122,62 +124,97 @@
     }
   }
 
+  function pickVisibleActiveVideo() {
+    const videos = Array.from(document.querySelectorAll('video'));
+    if (videos.length === 0) return null;
+    const vh = window.innerHeight || 800;
+    const vw = window.innerWidth || 1200;
+    let best = null;
+    let bestScore = -1;
+    for (const v of videos) {
+      const r = v.getBoundingClientRect();
+      const ix = Math.max(0, Math.min(vw, r.right) - Math.max(0, r.left));
+      const iy = Math.max(0, Math.min(vh, r.bottom) - Math.max(0, r.top));
+      const area = ix * iy;
+      if (area < 4000) continue;
+      // Strongly prefer the video that is actually playing and most visible on screen
+      const score = area * (v.paused ? 0.45 : 2.0);
+      if (score > bestScore) {
+        bestScore = score;
+        best = v;
+      }
+    }
+    return best || videos[0];
+  }
+
+  function fireReelReplay(dur) {
+    const now = Date.now();
+    // 1.2s cooldown prevents double-counting when both `ended` and `timeupdate` fire together
+    if (now - lastReplaySentTs < 1200) return;
+    lastReplaySentTs = now;
+    activeVideoMaxTime = 0;
+    activeVideoLastTime = 0;
+    send({
+      type: 'FOCUS_REEL_REPLAY',
+      id: activeReelKey,
+      platform: activeReelPlatform,
+      durationSec: Math.round(dur || 0),
+      caption: grabActiveCaptionSnippet()
+    });
+  }
+
   function bindReplayWatcher(reelKey, platform) {
+    const reelChanged = reelKey !== activeReelKey;
     activeReelKey = reelKey;
     activeReelPlatform = platform;
-    activeReelLastSent = Date.now();
-    const videos = Array.from(document.querySelectorAll('video'));
-    // Pick the largest visible video element
-    const vid = videos
-      .map((v) => ({ v, r: v.getBoundingClientRect() }))
-      .filter(({ r }) => r.width > 120 && r.height > 120)
-      .sort((a, b) => (b.r.width * b.r.height) - (a.r.width * a.r.height))[0]?.v || videos[0] || null;
+    if (reelChanged) {
+      // Only reset watch timer when switching to a DIFFERENT reel!
+      activeReelLastSent = Date.now();
+      activeVideoMaxTime = 0;
+      activeVideoLastTime = 0;
+    }
+    const vid = pickVisibleActiveVideo();
     if (!vid || vid === activeVideoEl) return;
     if (activeVideoEl) {
       activeVideoEl.removeEventListener('timeupdate', onVideoTimeUpdate);
       activeVideoEl.removeEventListener('ended', onVideoEnded);
+      activeVideoEl.removeEventListener('seeked', onVideoTimeUpdate);
     }
     activeVideoEl = vid;
     activeVideoLastTime = vid.currentTime || 0;
+    activeVideoMaxTime = vid.currentTime || 0;
     vid.addEventListener('timeupdate', onVideoTimeUpdate);
     vid.addEventListener('ended', onVideoEnded);
+    vid.addEventListener('seeked', onVideoTimeUpdate);
   }
 
-  let lastTimeCheckTs = 0;
   function onVideoTimeUpdate() {
     if (!activeVideoEl || !activeReelKey) return;
-    const now = Date.now();
-    if (now - lastTimeCheckTs < 900) return;
-    lastTimeCheckTs = now;
     const cur = activeVideoEl.currentTime || 0;
     const dur = activeVideoEl.duration || 0;
-    // Detect Reel/Short loop: jumped from near end back to beginning
-    if (dur > 2 && activeVideoLastTime > Math.max(2, dur * 0.72) && cur < 1.5) {
-      send({
-        type: 'FOCUS_REEL_REPLAY',
-        id: activeReelKey,
-        platform: activeReelPlatform,
-        durationSec: Math.round(dur),
-        caption: grabActiveCaptionSnippet()
-      });
+    // Track peak time reached (unthrottled — just 2 float comparisons, ~0% CPU)
+    if (cur > activeVideoMaxTime) activeVideoMaxTime = cur;
+    const jumpedBack =
+      (dur > 1.5 && activeVideoMaxTime >= Math.max(1.5, dur * 0.55) && cur < 1.8 && cur + 1.2 < activeVideoLastTime) ||
+      (dur <= 1.5 && activeVideoMaxTime >= 1.5 && cur < 1.0 && activeVideoLastTime > 1.5);
+    if (jumpedBack) {
+      fireReelReplay(dur);
+      return;
     }
     activeVideoLastTime = cur;
   }
 
   function onVideoEnded() {
     if (!activeReelKey || !activeVideoEl) return;
-    send({
-      type: 'FOCUS_REEL_REPLAY',
-      id: activeReelKey,
-      platform: activeReelPlatform,
-      durationSec: Math.round(activeVideoEl.duration || 0),
-      caption: grabActiveCaptionSnippet()
-    });
+    fireReelReplay(activeVideoEl.duration || 0);
   }
 
   function sendReelWatchTick() {
-    if (!activeReelKey || !activeVideoEl || document.hidden) return;
-    if (activeVideoEl.paused || activeVideoEl.readyState < 2) {
+    if (!activeReelKey || document.hidden) return;
+    if (activeReelKey && activeReelPlatform) {
+      bindReplayWatcher(activeReelKey, activeReelPlatform);
+    }
+    if (!activeVideoEl || activeVideoEl.paused || activeVideoEl.readyState < 2) {
       activeReelLastSent = Date.now();
       return;
     }
