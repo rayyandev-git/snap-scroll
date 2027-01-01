@@ -132,13 +132,14 @@
     currentView = view;
     commitInlineText(true);
     document.querySelectorAll('.nav-tab').forEach((tab) => {
-      tab.classList.toggle('active', tab.dataset.view === view);
+      tab.classList.toggle('active', tab.dataset.view === (view === 'detail' ? 'history' : view));
     });
-    ['editor', 'history', 'compress', 'settings'].forEach((name) => {
+    ['editor', 'history', 'detail', 'compress', 'storage', 'settings'].forEach((name) => {
       const el = $(`view-${name}`);
+      if (!el) return;
       if (name === view) {
         el.style.display = 'block';
-        gsap.fromTo(el, { opacity: 0, y: 8 }, { opacity: 1, y: 0, duration: 0.26, ease: 'power3.out' });
+        gsap.fromTo(el, { opacity: 0, y: 8 }, { opacity: 1, y: 0, duration: 0.24, ease: 'power3.out' });
       } else {
         el.style.display = 'none';
       }
@@ -146,8 +147,14 @@
     $('editorMeta').style.visibility = view === 'editor' ? 'visible' : 'hidden';
     $('editorExports').style.visibility = view === 'editor' ? 'visible' : 'hidden';
 
-    if (view === 'history') renderHistory();
+    if (view === 'history') renderHistory($('historySearch')?.value || '');
     if (view === 'compress') renderCompressList();
+    if (view === 'storage') {
+      refreshStorageDashboard();
+      startStoragePolling();
+    } else {
+      stopStoragePolling();
+    }
     if (view === 'settings') populateSettings();
   }
 
@@ -2375,6 +2382,12 @@
 
   async function renderHistory(filter = '') {
     const items = await SnapStorage.listCaptures();
+    // Update top History storage usage pill (exact total across ALL captures)
+    const totalAllBytes = items.reduce((sum, i) => sum + (i.size || 0), 0);
+    const spaceBadge = $('historySpaceBadge');
+    if (spaceBadge) {
+      spaceBadge.textContent = `${items.length} capture${items.length === 1 ? '' : 's'} • ${SnapStorage.formatBytes(totalAllBytes)}`;
+    }
     const q = filter.trim().toLowerCase();
     const filtered = items.filter((i) => {
       const matchQ = !q || (i.title || '').toLowerCase().includes(q);
@@ -2437,7 +2450,8 @@
         else selectedHistoryIds.delete(item.id);
         updateBulkBar();
       });
-      card.querySelector('.h-thumb').addEventListener('click', openItem);
+      const openDetail = () => openDetailView(item.id);
+      card.querySelector('.h-thumb').addEventListener('click', openDetail);
       card.querySelector('.open-btn').addEventListener('click', openItem);
       card.querySelector('.dl-btn').addEventListener('click', () => {
         const filename = SnapStorage.formatFilename(settings.filenameTemplate, item.title, 'png');
@@ -2819,6 +2833,25 @@
       updateStorageMeter();
       showToast('Local storage cleared!');
     });
+    const openStBtn = $('settingsOpenStorageBtn');
+    if (openStBtn) openStBtn.addEventListener('click', () => switchView('storage'));
+
+    // 2026 Dual-Sidebar Settings Navigation
+    document.querySelectorAll('#settingsNav .sn-item').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('#settingsNav .sn-item').forEach((b) => b.classList.remove('active'));
+        btn.classList.add('active');
+        const targetId = btn.dataset.sec;
+        document.querySelectorAll('#view-settings .settings-panel').forEach((p) => {
+          if (p.id === targetId) {
+            p.style.display = 'block';
+            gsap.fromTo(p, { opacity: 0, y: 8 }, { opacity: 1, y: 0, duration: 0.22, ease: 'power2.out' });
+          } else {
+            p.style.display = 'none';
+          }
+        });
+      });
+    });
     $('setTheme').addEventListener('change', (e) => {
       setTheme(e.target.value);
       sync({ theme: e.target.value });
@@ -2968,6 +3001,326 @@
         const t = map[e.key.toLowerCase()];
         if (t) setTool(t);
       }
+    });
+  }
+
+  // =========================
+  // Image Details / Inspector View + Bottom Filmstrip
+  // =========================
+  let activeDetailRecord = null;
+
+  function buildMetaObject(rec) {
+    return rec.meta && typeof rec.meta === 'object'
+      ? rec.meta
+      : {
+          id: rec.id,
+          title: rec.title || 'Untitled',
+          tag: rec.tag || 'Other',
+          dimensions: { width: rec.width || 0, height: rec.height || 0 },
+          sizeBytes: rec.size || 0,
+          sourceUrl: rec.url || null,
+          capturedAt: new Date(rec.createdAt || Date.now()).toISOString(),
+          notes: ''
+        };
+  }
+
+  async function renderDetailFilmstrip(activeId) {
+    const strip = $('detailFilmstrip');
+    const items = await SnapStorage.listCaptures();
+    $('detailFilmstripCount').textContent = `${items.length} image${items.length === 1 ? '' : 's'}`;
+    strip.innerHTML = '';
+    items.forEach((it) => {
+      const el = document.createElement('div');
+      el.className = `df-item${it.id === activeId ? ' active' : ''}`;
+      el.innerHTML = `<img src="${it.thumbnail || it.dataUrl}" loading="lazy" alt="" /><span>${it.title || 'Untitled'}</span>`;
+      el.addEventListener('click', () => openDetailView(it.id));
+      strip.appendChild(el);
+    });
+  }
+
+  async function openDetailView(id) {
+    const rec = await SnapStorage.getCapture(id);
+    if (!rec) return showToast('Capture not found', 'error');
+    activeDetailRecord = rec;
+
+    $('detailPreviewImg').src = rec.dataUrl || rec.thumbnail;
+    $('detailTitleInput').value = rec.title || 'Untitled';
+    $('detailTagSelect').value = rec.tag || 'Other';
+    $('detailDims').textContent = `${rec.width || 0} × ${rec.height || 0} px`;
+    $('detailSize').textContent = SnapStorage.formatBytes(rec.size || 0);
+    $('detailDate').textContent = new Date(rec.createdAt || Date.now()).toLocaleString();
+
+    const urlBox = $('detailUrlBox');
+    if (rec.url && /^https?:\/\//i.test(rec.url)) {
+      urlBox.innerHTML = `<a href="${rec.url}" target="_blank" rel="noopener">${rec.url}</a>`;
+    } else if (rec.url) {
+      urlBox.textContent = rec.url;
+    } else {
+      urlBox.innerHTML = '<span class="di-url-empty">Not saved (Privacy Mode ON)</span>';
+    }
+
+    $('detailMetaJson').value = JSON.stringify(buildMetaObject(rec), null, 2);
+    $('detailJsonStatus').textContent = 'Valid JSON';
+    $('detailJsonStatus').classList.remove('invalid');
+
+    switchView('detail');
+    renderDetailFilmstrip(rec.id);
+  }
+
+  function bindDetailEvents() {
+    $('detailBackBtn').addEventListener('click', () => switchView('history'));
+
+    $('detailMetaJson').addEventListener('input', () => {
+      const st = $('detailJsonStatus');
+      try {
+        JSON.parse($('detailMetaJson').value);
+        st.textContent = 'Valid JSON';
+        st.classList.remove('invalid');
+      } catch (e) {
+        st.textContent = `Invalid JSON: ${e.message}`;
+        st.classList.add('invalid');
+      }
+    });
+
+    $('detailFormatJsonBtn').addEventListener('click', () => {
+      try {
+        const parsed = JSON.parse($('detailMetaJson').value);
+        $('detailMetaJson').value = JSON.stringify(parsed, null, 2);
+        $('detailJsonStatus').textContent = 'Formatted JSON';
+        $('detailJsonStatus').classList.remove('invalid');
+      } catch {
+        showToast('Fix JSON syntax first', 'error');
+      }
+    });
+
+    $('detailCopyJsonBtn').addEventListener('click', () => {
+      navigator.clipboard?.writeText($('detailMetaJson').value).catch(() => {});
+      showToast('Copied metadata JSON');
+    });
+
+    $('detailSaveBtn').addEventListener('click', async () => {
+      if (!activeDetailRecord) return;
+      let parsedMeta;
+      try {
+        parsedMeta = JSON.parse($('detailMetaJson').value);
+      } catch {
+        return showToast('Invalid JSON metadata — fix before saving', 'error');
+      }
+      activeDetailRecord.title = $('detailTitleInput').value.trim() || activeDetailRecord.title || 'Untitled';
+      activeDetailRecord.tag = $('detailTagSelect').value || 'Other';
+      activeDetailRecord.meta = {
+        ...parsedMeta,
+        title: activeDetailRecord.title,
+        tag: activeDetailRecord.tag
+      };
+      $('detailMetaJson').value = JSON.stringify(activeDetailRecord.meta, null, 2);
+      await SnapStorage.saveCapture(activeDetailRecord);
+      renderDetailFilmstrip(activeDetailRecord.id);
+      showToast('Details & metadata saved!');
+    });
+
+    $('detailEditBtn').addEventListener('click', async () => {
+      if (!activeDetailRecord) return;
+      currentCaptureId = activeDetailRecord.id;
+      currentTitle = activeDetailRecord.title || 'Untitled';
+      $('captureTitleInput').value = currentTitle;
+      const img = await loadImage(activeDetailRecord.dataUrl);
+      switchView('editor');
+      setCanvasImage(img);
+      requestAnimationFrame(() => fitToWidth());
+    });
+
+    $('detailCopyBtn').addEventListener('click', async () => {
+      if (!activeDetailRecord?.dataUrl) return;
+      try {
+        const img = await loadImage(activeDetailRecord.dataUrl);
+        const c = document.createElement('canvas');
+        c.width = img.width;
+        c.height = img.height;
+        c.getContext('2d').drawImage(img, 0, 0);
+        const blob = await new Promise((r) => c.toBlob(r, 'image/png'));
+        await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+        showToast('Copied image to clipboard!');
+      } catch {
+        showToast('Copy failed — try Download PNG', 'error');
+      }
+    });
+
+    $('detailDlPngBtn').addEventListener('click', () => {
+      if (!activeDetailRecord?.dataUrl) return;
+      const fname = SnapStorage.formatFilename(settings.filenameTemplate, activeDetailRecord.title, 'png');
+      chrome.downloads.download({ url: activeDetailRecord.dataUrl, filename: fname, saveAs: false });
+      showToast(`Saved ${fname}`);
+    });
+
+    $('detailDlPdfBtn').addEventListener('click', async () => {
+      if (!activeDetailRecord?.dataUrl) return;
+      const img = await loadImage(activeDetailRecord.dataUrl);
+      const c = document.createElement('canvas');
+      c.width = img.width;
+      c.height = img.height;
+      c.getContext('2d').drawImage(img, 0, 0);
+      const blob = SnapPDF.generateFromCanvas(c, settings.pdfPageSize || 'a4', settings.quality || 0.92, {
+        showFooter: settings.pdfFooter !== false,
+        title: activeDetailRecord.title
+      });
+      const url = URL.createObjectURL(blob);
+      const fname = SnapStorage.formatFilename(settings.filenameTemplate, activeDetailRecord.title, 'pdf');
+      chrome.downloads.download({ url, filename: fname, saveAs: false }, () => setTimeout(() => URL.revokeObjectURL(url), 5000));
+      showToast(`Exported ${fname}`);
+    });
+
+    $('detailDeleteBtn').addEventListener('click', async () => {
+      if (!activeDetailRecord) return;
+      if (!confirm('Delete this capture?')) return;
+      await SnapStorage.deleteCapture(activeDetailRecord.id);
+      activeDetailRecord = null;
+      switchView('history');
+      showToast('Capture deleted');
+    });
+  }
+
+  // =========================
+  // Dedicated Storage & Live Extension-Only Resource Monitor
+  // =========================
+  let storagePollTimer = null;
+
+  function measureExtensionThreadLoad() {
+    return new Promise((resolve) => {
+      const start = performance.now();
+      requestAnimationFrame(() => {
+        const dt = performance.now() - start;
+        // 16.6ms is ideal 60fps; lag above 16ms indicates active extension JS work
+        const pct = Math.max(1, Math.min(100, Math.round(((dt - 8) / 48) * 100)));
+        resolve({ ms: dt, pct });
+      });
+    });
+  }
+
+  async function refreshStorageDashboard() {
+    const [captures, colors, tempCount, threadInfo] = await Promise.all([
+      SnapStorage.listCaptures(),
+      SnapStorage.getColorHistory(),
+      SnapStorage.countTempSessions(),
+      measureExtensionThreadLoad()
+    ]);
+
+    const capBytes = captures.reduce((s, c) => s + (c.size || 0), 0);
+    const colorBytes = new Blob([JSON.stringify(colors)]).size;
+    const settingsBytes = new Blob([JSON.stringify(settings || {})]).size;
+    const totalBytes = capBytes + colorBytes + settingsBytes;
+
+    let quotaBytes = 500 * 1024 * 1024; // fallback display cap
+    if (navigator.storage?.estimate) {
+      try {
+        const est = await navigator.storage.estimate();
+        if (est.quota) quotaBytes = est.quota;
+      } catch {}
+    }
+    const quotaPct = Math.max(2, Math.min(100, Math.round((totalBytes / quotaBytes) * 100)));
+
+    $('stTotalUsed').textContent = SnapStorage.formatBytes(totalBytes);
+    $('stQuotaNote').textContent = `${captures.length} captures • ${SnapStorage.formatBytes(quotaBytes)} quota`;
+    gsap.to($('stQuotaFill'), { width: `${quotaPct}%`, duration: 0.4, ease: 'power2.out' });
+
+    // Extension JS RAM (Chromium performance.memory — ONLY this extension tab!)
+    const mem = performance.memory;
+    if (mem && mem.usedJSHeapSize) {
+      const ramPct = Math.max(3, Math.min(100, Math.round((mem.usedJSHeapSize / mem.jsHeapSizeLimit) * 100)));
+      $('stRamUsed').textContent = SnapStorage.formatBytes(mem.usedJSHeapSize);
+      $('stRamNote').textContent = `of ${SnapStorage.formatBytes(mem.jsHeapSizeLimit)} JS heap`;
+      gsap.to($('stRamFill'), { width: `${ramPct}%`, duration: 0.4, ease: 'power2.out' });
+    } else {
+      $('stRamUsed').textContent = 'N/A';
+      $('stRamNote').textContent = 'Heap metric unavailable';
+      gsap.to($('stRamFill'), { width: '0%', duration: 0.2 });
+    }
+
+    // Extension main-thread activity (zero OS permissions!)
+    $('stCpuLoad').textContent = `${threadInfo.pct}%`;
+    $('stCpuNote').textContent = `${threadInfo.ms.toFixed(1)} ms frame time (extension tab)`;
+    gsap.to($('stCpuFill'), { width: `${threadInfo.pct}%`, duration: 0.35, ease: 'power2.out' });
+
+    const totalItems = captures.length + colors.length + tempCount;
+    $('stItemCount').textContent = String(totalItems);
+    $('stItemBreak').textContent = `${captures.length} captures • ${colors.length} colors`;
+    gsap.to($('stItemFill'), { width: `${Math.min(100, (captures.length / 30) * 100)}%`, duration: 0.35, ease: 'power2.out' });
+
+    $('stCapCountSub').textContent = `${captures.length} capture${captures.length === 1 ? '' : 's'} (max 30)`;
+    $('stCapBytes').textContent = SnapStorage.formatBytes(capBytes);
+    $('stColorCountSub').textContent = `${colors.length} saved color${colors.length === 1 ? '' : 's'} (max 50)`;
+    $('stColorBytes').textContent = SnapStorage.formatBytes(colorBytes);
+    $('stTempSub').textContent = `${tempCount} temp session${tempCount === 1 ? '' : 's'}`;
+    $('stTempCount').textContent = String(tempCount);
+    $('stSettingsBytes').textContent = SnapStorage.formatBytes(settingsBytes);
+
+    // Largest Captures list
+    const topEl = $('stTopList');
+    topEl.innerHTML = '';
+    const sorted = [...captures].sort((a, b) => (b.size || 0) - (a.size || 0)).slice(0, 6);
+    if (sorted.length === 0) {
+      topEl.innerHTML = '<div style="color:var(--text-dim);font-size:12px;padding:12px 0">No captures stored yet.</div>';
+    } else {
+      sorted.forEach((it) => {
+        const row = document.createElement('div');
+        row.className = 'st-top-item';
+        row.innerHTML = `
+          <img src="${it.thumbnail || it.dataUrl}" loading="lazy" alt="" />
+          <div class="st-top-meta">
+            <strong>${it.title || 'Untitled'}</strong>
+            <span>${SnapStorage.formatBytes(it.size || 0)} • ${it.width}×${it.height}</span>
+          </div>
+          <button class="btn ghost sm st-view-btn">Details</button>
+          <button class="btn danger-ghost sm st-del-btn">✕</button>
+        `;
+        row.querySelector('.st-view-btn').addEventListener('click', () => openDetailView(it.id));
+        row.querySelector('.st-del-btn').addEventListener('click', async () => {
+          await SnapStorage.deleteCapture(it.id);
+          refreshStorageDashboard();
+          showToast('Deleted capture');
+        });
+        topEl.appendChild(row);
+      });
+    }
+  }
+
+  function startStoragePolling() {
+    stopStoragePolling();
+    storagePollTimer = setInterval(() => {
+      if (currentView === 'storage') refreshStorageDashboard();
+    }, 2500);
+  }
+
+  function stopStoragePolling() {
+    if (storagePollTimer) {
+      clearInterval(storagePollTimer);
+      storagePollTimer = null;
+    }
+  }
+
+  function bindStorageEvents() {
+    $('storageRefreshBtn').addEventListener('click', () => {
+      refreshStorageDashboard();
+      showToast('Metrics refreshed');
+    });
+    const cleanTemps = async () => {
+      await SnapStorage.clearAllTempSessions();
+      refreshStorageDashboard();
+      showToast('Cleaned temp sessions');
+    };
+    $('storageCleanTempBtn').addEventListener('click', cleanTemps);
+    $('stCleanTempRowBtn').addEventListener('click', cleanTemps);
+    $('stGoHistoryBtn').addEventListener('click', () => switchView('history'));
+    $('stClearColorsBtn').addEventListener('click', async () => {
+      await SnapStorage.clearColorHistory();
+      refreshStorageDashboard();
+      showToast('Color history cleared');
+    });
+    $('storageClearAllBtn').addEventListener('click', async () => {
+      if (!confirm('Delete ALL locally saved captures?')) return;
+      await SnapStorage.clearAllCaptures();
+      refreshStorageDashboard();
+      showToast('All captures cleared');
     });
   }
 
@@ -3182,14 +3535,25 @@
     bindInlineTextEvents();
     bindCanvasEvents();
     bindCompressEvents();
+    bindDetailEvents();
+    bindStorageEvents();
     bindSettingsEvents();
     bindKeyboard();
+
+    // Auto-adjust canvas fit smoothly when switching between 16" laptop and 24" monitor
+    let resizeTimer = null;
+    window.addEventListener('resize', () => {
+      if (currentView === 'editor' && fitMode && mainCanvas.width) {
+        clearTimeout(resizeTimer);
+        resizeTimer = setTimeout(() => fitToWidth(), 100);
+      }
+    });
 
     const params = new URLSearchParams(window.location.search);
     const sessionId = params.get('session');
     const viewParam = params.get('view');
 
-    if (viewParam === 'history' || viewParam === 'compress' || viewParam === 'settings') {
+    if (viewParam === 'history' || viewParam === 'compress' || viewParam === 'storage' || viewParam === 'settings') {
       $('stitchLoader').style.display = 'none';
       $('emptyState').style.display = 'block';
       switchView(viewParam);

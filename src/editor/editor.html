@@ -19,6 +19,7 @@
           <button class="nav-tab active" data-view="editor">Editor</button>
           <button class="nav-tab" data-view="history">History</button>
           <button class="nav-tab" data-view="compress">Compress</button>
+          <button class="nav-tab" data-view="storage">Storage</button>
           <button class="nav-tab" data-view="settings">Settings</button>
         </nav>
       </div>
@@ -434,8 +435,11 @@
       <div class="page-inner wide">
       <div class="page-head">
         <div>
-          <h1>Local Capture History</h1>
-          <p class="page-sub">Stored 100% locally in your browser's IndexedDB. Zero URLs saved unless you opt in.</p>
+          <div class="history-title-row">
+            <h1>Local Capture History</h1>
+            <span class="space-pill" id="historySpaceBadge">0 captures • 0 MB</span>
+          </div>
+          <p class="page-sub">Click any image to inspect details, edit metadata JSON, or switch captures. Click <strong>Edit</strong> to annotate.</p>
         </div>
         <div class="head-actions">
           <input type="search" class="search-input" id="historySearch" placeholder="Search captures..." />
@@ -463,6 +467,193 @@
         <h2>Your gallery is empty</h2>
         <p>Full-page, visible area, and region captures will appear here privately.</p>
       </div>
+      </div>
+    </main>
+
+    <!-- IMAGE DETAILS / INSPECTOR VIEW -->
+    <main class="view page-view" id="view-detail" style="display:none">
+      <div class="page-inner wide detail-wrap">
+        <div class="detail-topbar">
+          <button class="btn ghost sm" id="detailBackBtn">← Back to History</button>
+          <div class="detail-top-actions">
+            <button class="btn ghost sm" id="detailCopyBtn">Copy Image</button>
+            <button class="btn ghost sm" id="detailDlPngBtn">Download PNG</button>
+            <button class="btn ghost sm" id="detailDlPdfBtn">Export PDF</button>
+            <button class="btn danger-ghost sm" id="detailDeleteBtn">Delete</button>
+            <button class="btn primary sm" id="detailEditBtn">Open in Editor</button>
+          </div>
+        </div>
+
+        <div class="detail-grid">
+          <div class="detail-preview-card">
+            <img id="detailPreviewImg" alt="Capture Preview" />
+          </div>
+
+          <aside class="detail-inspector">
+            <div class="di-field">
+              <label for="detailTitleInput">Title</label>
+              <input type="text" id="detailTitleInput" class="text-input" placeholder="Capture title..." />
+            </div>
+
+            <div class="di-row-2">
+              <div class="di-field">
+                <label for="detailTagSelect">Tag / Folder</label>
+                <select id="detailTagSelect" class="select">
+                  <option value="Work">Work</option>
+                  <option value="Bugs">Bugs</option>
+                  <option value="Design">Design</option>
+                  <option value="Other">Other</option>
+                </select>
+              </div>
+              <div class="di-field">
+                <label>Dimensions</label>
+                <div class="di-static" id="detailDims">— × —</div>
+              </div>
+            </div>
+
+            <div class="di-row-2">
+              <div class="di-field">
+                <label>File Size</label>
+                <div class="di-static" id="detailSize">—</div>
+              </div>
+              <div class="di-field">
+                <label>Captured</label>
+                <div class="di-static" id="detailDate">—</div>
+              </div>
+            </div>
+
+            <div class="di-field">
+              <label>Source Website URL</label>
+              <div class="di-url-box" id="detailUrlBox">
+                <span class="di-url-empty">Not saved (Privacy Mode ON)</span>
+              </div>
+            </div>
+
+            <div class="di-field">
+              <div class="di-json-head">
+                <label for="detailMetaJson">Editable Metadata (JSON)</label>
+                <div class="di-json-btns">
+                  <button class="mini-link" id="detailFormatJsonBtn">Format</button>
+                  <button class="mini-link" id="detailCopyJsonBtn">Copy</button>
+                </div>
+              </div>
+              <textarea id="detailMetaJson" class="di-json-area" spellcheck="false" rows="8"></textarea>
+              <div class="di-json-status" id="detailJsonStatus">Valid JSON</div>
+            </div>
+
+            <button class="btn primary" id="detailSaveBtn" style="width:100%;justify-content:center">Save Details &amp; Metadata</button>
+          </aside>
+        </div>
+
+        <section class="detail-filmstrip-wrap">
+          <div class="df-head">
+            <strong>Other Captures</strong>
+            <span id="detailFilmstripCount">0 images</span>
+          </div>
+          <div class="detail-filmstrip" id="detailFilmstrip"></div>
+        </section>
+      </div>
+    </main>
+
+    <!-- DEDICATED STORAGE & LIVE EXTENSION RESOURCE MONITOR VIEW -->
+    <main class="view page-view" id="view-storage" style="display:none">
+      <div class="page-inner wide">
+        <div class="page-head">
+          <div>
+            <h1>Storage &amp; Extension Monitor</h1>
+            <p class="page-sub">Live usage for <strong>SnapScroll only</strong> (never monitors your OS or other tabs). Zero extra permissions.</p>
+          </div>
+          <div class="head-actions">
+            <button class="btn ghost sm" id="storageRefreshBtn">↻ Refresh Now</button>
+            <button class="btn ghost sm" id="storageCleanTempBtn">Clean Temp</button>
+            <button class="btn danger-ghost sm" id="storageClearAllBtn">Clear Captures</button>
+          </div>
+        </div>
+
+        <!-- Live KPI Row -->
+        <div class="st-kpi-grid">
+          <div class="st-kpi-card">
+            <span class="st-kpi-lbl">Extension Storage Used</span>
+            <strong class="st-kpi-val" id="stTotalUsed">—</strong>
+            <small id="stQuotaNote">IndexedDB + local storage</small>
+            <div class="st-bar"><div class="st-bar-fill" id="stQuotaFill"></div></div>
+          </div>
+
+          <div class="st-kpi-card">
+            <span class="st-kpi-lbl">Extension JS RAM (This Tab)</span>
+            <strong class="st-kpi-val" id="stRamUsed">—</strong>
+            <small id="stRamNote">Live Chromium JS heap</small>
+            <div class="st-bar"><div class="st-bar-fill accent" id="stRamFill"></div></div>
+          </div>
+
+          <div class="st-kpi-card">
+            <span class="st-kpi-lbl">Extension Thread Load</span>
+            <strong class="st-kpi-val" id="stCpuLoad">—</strong>
+            <small id="stCpuNote">Main-thread lag (extension only)</small>
+            <div class="st-bar"><div class="st-bar-fill ok" id="stCpuFill"></div></div>
+          </div>
+
+          <div class="st-kpi-card">
+            <span class="st-kpi-lbl">Saved Items</span>
+            <strong class="st-kpi-val" id="stItemCount">0</strong>
+            <small id="stItemBreak">0 captures • 0 colors</small>
+            <div class="st-bar"><div class="st-bar-fill cyan" id="stItemFill"></div></div>
+          </div>
+        </div>
+
+        <!-- Storage Breakdown -->
+        <div class="st-split-grid">
+          <section class="st-panel">
+            <h3>Breakdown by Category</h3>
+            <div class="st-rows">
+              <div class="st-row">
+                <div>
+                  <strong>Screenshots History (IndexedDB)</strong>
+                  <span id="stCapCountSub">0 captures</span>
+                </div>
+                <div class="st-row-r">
+                  <strong id="stCapBytes">0 B</strong>
+                  <button class="btn ghost sm" id="stGoHistoryBtn">Manage</button>
+                </div>
+              </div>
+              <div class="st-row">
+                <div>
+                  <strong>Color Picker History</strong>
+                  <span id="stColorCountSub">0 saved colors</span>
+                </div>
+                <div class="st-row-r">
+                  <strong id="stColorBytes">0 B</strong>
+                  <button class="btn danger-ghost sm" id="stClearColorsBtn">Clear</button>
+                </div>
+              </div>
+              <div class="st-row">
+                <div>
+                  <strong>Temp Capture Sessions</strong>
+                  <span id="stTempSub">0 active/orphan sessions</span>
+                </div>
+                <div class="st-row-r">
+                  <strong id="stTempCount">0</strong>
+                  <button class="btn ghost sm" id="stCleanTempRowBtn">Clean</button>
+                </div>
+              </div>
+              <div class="st-row">
+                <div>
+                  <strong>Settings &amp; Preferences</strong>
+                  <span>chrome.storage.local</span>
+                </div>
+                <div class="st-row-r">
+                  <strong id="stSettingsBytes">0 B</strong>
+                </div>
+              </div>
+            </div>
+            <p class="st-footnote">Note: Browser security isolates extensions from OS-level CPU sensors; thread load measures SnapScroll's own event-loop responsiveness in real time without adding <code>system.cpu</code> permissions.</p>
+          </section>
+
+          <section class="st-panel">
+            <h3>Largest Captures</h3>
+            <div class="st-top-list" id="stTopList"></div>
+          </section>
+        </div>
       </div>
     </main>
 
@@ -571,202 +762,191 @@
       </div>
     </div>
 
-    <!-- SETTINGS VIEW -->
+    <!-- SETTINGS VIEW — 2026 Linear/Vercel Dual-Sidebar Layout -->
     <main class="view page-view" id="view-settings" style="display:none">
-      <div class="page-inner">
-      <div class="page-head">
-        <div>
-          <h1>Settings &amp; Privacy</h1>
-          <p class="page-sub">Customize capture defaults, exports, and strict privacy controls.</p>
+      <div class="page-inner wide">
+        <div class="settings-shell">
+          <aside class="settings-nav" id="settingsNav">
+            <span class="sn-group">Workspace</span>
+            <button class="sn-item active" data-sec="sec-export">Export &amp; Format</button>
+            <button class="sn-item" data-sec="sec-capture">Capture Behavior</button>
+            <button class="sn-item" data-sec="sec-privacy">Privacy &amp; Safety</button>
+            <span class="sn-group">Branding</span>
+            <button class="sn-item" data-sec="sec-watermark">Watermark</button>
+            <span class="sn-group">System</span>
+            <button class="sn-item" data-sec="sec-shortcuts">Shortcuts</button>
+            <button class="sn-item" data-sec="sec-updates">Updates &amp; Version</button>
+          </aside>
+
+          <div class="settings-content">
+            <div class="sc-page-head">
+              <h1>Settings</h1>
+              <p class="page-sub">Changes save automatically to local storage. Zero cloud sync, zero tracking.</p>
+            </div>
+
+            <section class="settings-panel" id="sec-export">
+              <div class="sp-head">
+                <h2>Export &amp; Format</h2>
+                <p>Default output format, compression quality, and filename structure.</p>
+              </div>
+              <div class="sp-card">
+                <div class="s-row">
+                  <div><strong>Default Image Format</strong><span>Used when clicking Export in Studio</span></div>
+                  <select id="setFormat" class="select">
+                    <option value="png">PNG (Lossless)</option>
+                    <option value="jpeg">JPEG (Smaller)</option>
+                    <option value="webp">WebP (Balanced)</option>
+                  </select>
+                </div>
+                <div class="s-row">
+                  <div><strong>JPEG / WebP Quality</strong><span id="setQualityLabel">92%</span></div>
+                  <input type="range" id="setQuality" min="50" max="100" value="92" />
+                </div>
+                <div class="s-row">
+                  <div><strong>Default PDF Page Size</strong><span>Choose continuous or printable pages</span></div>
+                  <select id="setPdfSize" class="select">
+                    <option value="auto">Auto-fit Continuous</option>
+                    <option value="a4">A4 Multi-page</option>
+                    <option value="letter">Letter Multi-page</option>
+                  </select>
+                </div>
+                <div class="s-row">
+                  <div><strong>PDF Page Numbers &amp; Footer</strong><span>Adds "Page 1 of X • Title" on A4/Letter PDFs</span></div>
+                  <button class="switch" id="setPdfFooter" role="switch" aria-checked="true"><span class="switch-thumb"></span></button>
+                </div>
+                <div class="s-row">
+                  <div><strong>Filename Template</strong><span id="filenamePreview">sample_2027-01-01_04-00-00.png</span></div>
+                  <input type="text" id="setTemplate" class="text-input" placeholder="{title}_{date}_{time}" />
+                </div>
+              </div>
+            </section>
+
+            <section class="settings-panel" id="sec-capture" style="display:none">
+              <div class="sp-head">
+                <h2>Capture Behavior</h2>
+                <p>Control sticky headers, scrollbars, capture speed, and appearance.</p>
+              </div>
+              <div class="sp-card">
+                <div class="s-row">
+                  <div><strong>Hide Sticky / Fixed Headers</strong><span>Hides repeating navbars after the first slice</span></div>
+                  <button class="switch" id="setHideSticky" role="switch" aria-checked="true"><span class="switch-thumb"></span></button>
+                </div>
+                <div class="s-row">
+                  <div><strong>Hide Scrollbars</strong><span>Produces cleaner edge-to-edge screenshots</span></div>
+                  <button class="switch" id="setHideScrollbars" role="switch" aria-checked="true"><span class="switch-thumb"></span></button>
+                </div>
+                <div class="s-row">
+                  <div><strong>Scroll Speed Preset</strong><span>Use Slow on heavy pages with lazy-loaded images</span></div>
+                  <div class="fp-pills" id="speedPresets">
+                    <button class="fp-pill" data-delay="300">Fast</button>
+                    <button class="fp-pill" data-delay="480">Balanced</button>
+                    <button class="fp-pill" data-delay="900">Slow</button>
+                  </div>
+                </div>
+                <div class="s-row">
+                  <div><strong>Scroll Settle Delay (ms)</strong><span>Fine-tune exact wait between scroll slices</span></div>
+                  <input type="number" id="setScrollDelay" class="num-input" min="250" max="2500" step="50" value="480" />
+                </div>
+                <div class="s-row">
+                  <div><strong>Theme</strong><span>Switch between clean light and neutral zinc dark mode</span></div>
+                  <select id="setTheme" class="select">
+                    <option value="light">Light Mode</option>
+                    <option value="dark">Dark Mode</option>
+                  </select>
+                </div>
+              </div>
+            </section>
+
+            <section class="settings-panel" id="sec-privacy" style="display:none">
+              <div class="sp-head">
+                <h2>Privacy &amp; Safety</h2>
+                <p>Strict on-device defaults. Nothing leaves your browser.</p>
+              </div>
+              <div class="sp-card">
+                <div class="s-row">
+                  <div><strong>Save Captures to Local History</strong><span>Stored on your device only via IndexedDB</span></div>
+                  <button class="switch" id="setSaveHistory" role="switch" aria-checked="true"><span class="switch-thumb"></span></button>
+                </div>
+                <div class="s-row">
+                  <div><strong>Save Page URL in History</strong><span>When ON, details page shows clickable source link</span></div>
+                  <button class="switch" id="setSaveUrl" role="switch" aria-checked="false"><span class="switch-thumb"></span></button>
+                </div>
+                <div class="s-row">
+                  <div><strong>Auto-Blur Emails, Phones &amp; Cards</strong><span>Default OFF — creates removable boxes so you can Unblur anytime</span></div>
+                  <button class="switch" id="setAutoBlur" role="switch" aria-checked="false"><span class="switch-thumb"></span></button>
+                </div>
+              </div>
+              <div class="sp-card danger-zone">
+                <div class="s-row">
+                  <div><strong>Local Storage Used</strong><span id="storageMeterText">Calculating...</span></div>
+                  <div style="display:flex;gap:8px">
+                    <button class="btn ghost sm" id="settingsOpenStorageBtn">Open Storage →</button>
+                    <button class="btn danger-ghost sm" id="settingsClearStorageBtn">Free Space</button>
+                  </div>
+                </div>
+              </div>
+            </section>
+
+            <section class="settings-panel" id="sec-watermark" style="display:none">
+              <div class="sp-head">
+                <h2>Watermark / Brand Stamp</h2>
+                <p>Optionally stamp your handle or brand on exported files.</p>
+              </div>
+              <div class="sp-card">
+                <div class="s-row">
+                  <div><strong>Enable Watermark on Exports</strong><span>Applies to PNG, JPEG, WebP, and PDF exports</span></div>
+                  <button class="switch" id="setWatermarkEnabled" role="switch" aria-checked="false"><span class="switch-thumb"></span></button>
+                </div>
+                <div class="s-row">
+                  <div><strong>Watermark Text</strong><span>Your brand, name, or handle</span></div>
+                  <input type="text" id="setWatermarkText" class="text-input" placeholder="e.g. @yourhandle" />
+                </div>
+                <div class="s-row">
+                  <div><strong>Position</strong><span>Corner where the stamp appears</span></div>
+                  <select id="setWatermarkPos" class="select">
+                    <option value="bottom-right">Bottom Right</option>
+                    <option value="bottom-left">Bottom Left</option>
+                    <option value="top-right">Top Right</option>
+                    <option value="top-left">Top Left</option>
+                  </select>
+                </div>
+                <div class="s-row">
+                  <div><strong>Opacity</strong><span id="setWatermarkOpacityVal">45%</span></div>
+                  <input type="range" id="setWatermarkOpacity" min="15" max="100" value="45" />
+                </div>
+              </div>
+            </section>
+
+            <section class="settings-panel" id="sec-shortcuts" style="display:none">
+              <div class="sp-head">
+                <h2>Keyboard Shortcuts</h2>
+                <p>Conflict-free global shortcuts for instant capturing.</p>
+              </div>
+              <div class="sp-card">
+                <div class="sc-row"><span>Full Page Capture</span><kbd>Alt + Shift + 1</kbd></div>
+                <div class="sc-row"><span>Visible Area Capture</span><kbd>Alt + Shift + 2</kbd></div>
+                <div class="sc-row"><span>Region Capture</span><kbd>Alt + Shift + 3</kbd></div>
+                <div class="sc-row"><span>Undo / Redo in Editor</span><kbd>Ctrl + Z / Ctrl + Y</kbd></div>
+                <div class="sc-row"><span>Duplicate Selected Shape</span><kbd>Ctrl + D</kbd></div>
+              </div>
+              <button class="btn ghost sm" id="openShortcutsBtn" style="align-self:flex-start;margin-top:12px">Customize Shortcuts in Chrome →</button>
+            </section>
+
+            <section class="settings-panel" id="sec-updates" style="display:none">
+              <div class="sp-head">
+                <h2>Updates &amp; Version</h2>
+                <p>Manual GitHub release check only — zero background network calls.</p>
+              </div>
+              <div class="sp-card">
+                <div class="s-row">
+                  <div><strong>Installed Version: <span id="installedVersion">v1.1.0</span></strong><span id="updateStatusText">Manual check only — zero background network calls</span></div>
+                  <button class="btn primary sm" id="checkUpdateBtn">Check for Updates</button>
+                </div>
+                <a class="btn ghost sm" id="downloadUpdateLink" href="https://github.com/rayyandev-git/snap-scroll/releases" target="_blank" rel="noopener" style="display:none;align-self:flex-start;text-decoration:none">Download Latest Release →</a>
+              </div>
+            </section>
+          </div>
         </div>
-      </div>
-
-      <div class="settings-grid">
-        <section class="settings-card">
-          <h3>Export &amp; Format</h3>
-          <div class="s-row">
-            <div>
-              <strong>Default Image Format</strong>
-              <span>Used when clicking Export in Studio</span>
-            </div>
-            <select id="setFormat" class="select">
-              <option value="png">PNG (Lossless)</option>
-              <option value="jpeg">JPEG (Smaller)</option>
-              <option value="webp">WebP (Balanced)</option>
-            </select>
-          </div>
-          <div class="s-row">
-            <div>
-              <strong>JPEG / WebP Quality</strong>
-              <span id="setQualityLabel">92%</span>
-            </div>
-            <input type="range" id="setQuality" min="50" max="100" value="92" />
-          </div>
-          <div class="s-row">
-            <div>
-              <strong>Default PDF Page Size</strong>
-              <span>Choose continuous or printable pages</span>
-            </div>
-            <select id="setPdfSize" class="select">
-              <option value="auto">Auto-fit Continuous</option>
-              <option value="a4">A4 Multi-page</option>
-              <option value="letter">Letter Multi-page</option>
-            </select>
-          </div>
-          <div class="s-row">
-            <div>
-              <strong>PDF Page Numbers &amp; Footer</strong>
-              <span>Adds "Page 1 of X • Title" on A4/Letter PDFs</span>
-            </div>
-            <button class="switch" id="setPdfFooter" role="switch" aria-checked="true"><span class="switch-thumb"></span></button>
-          </div>
-          <div class="s-row">
-            <div>
-              <strong>Filename Template</strong>
-              <span id="filenamePreview">sample_2027-01-01_04-00-00.png</span>
-            </div>
-            <input type="text" id="setTemplate" class="text-input" placeholder="{title}_{date}_{time}" />
-          </div>
-        </section>
-
-        <section class="settings-card">
-          <h3>Capture Behavior</h3>
-          <div class="s-row">
-            <div>
-              <strong>Hide Sticky / Fixed Headers</strong>
-              <span>Hides repeating navbars after the first slice</span>
-            </div>
-            <button class="switch" id="setHideSticky" role="switch" aria-checked="true"><span class="switch-thumb"></span></button>
-          </div>
-          <div class="s-row">
-            <div>
-              <strong>Hide Scrollbars</strong>
-              <span>Produces cleaner edge-to-edge screenshots</span>
-            </div>
-            <button class="switch" id="setHideScrollbars" role="switch" aria-checked="true"><span class="switch-thumb"></span></button>
-          </div>
-          <div class="s-row">
-            <div>
-              <strong>Scroll Speed Preset</strong>
-              <span>Use Slow on heavy pages with lazy-loaded images</span>
-            </div>
-            <div class="fp-pills" id="speedPresets">
-              <button class="fp-pill" data-delay="300">Fast</button>
-              <button class="fp-pill" data-delay="480">Balanced</button>
-              <button class="fp-pill" data-delay="900">Slow</button>
-            </div>
-          </div>
-          <div class="s-row">
-            <div>
-              <strong>Scroll Settle Delay (ms)</strong>
-              <span>Fine-tune exact wait between scroll slices</span>
-            </div>
-            <input type="number" id="setScrollDelay" class="num-input" min="250" max="2500" step="50" value="480" />
-          </div>
-          <div class="s-row">
-            <div>
-              <strong>Theme</strong>
-              <span>Switch between obsidian dark and clean light mode</span>
-            </div>
-            <select id="setTheme" class="select">
-              <option value="dark">Dark Mode</option>
-              <option value="light">Light Mode</option>
-            </select>
-          </div>
-        </section>
-
-        <section class="settings-card privacy-card">
-          <h3>Privacy Controls</h3>
-          <div class="s-row">
-            <div>
-              <strong>Save Captures to Local History</strong>
-              <span>Stored on your device only via IndexedDB</span>
-            </div>
-            <button class="switch" id="setSaveHistory" role="switch" aria-checked="true"><span class="switch-thumb"></span></button>
-          </div>
-          <div class="s-row">
-            <div>
-              <strong>Save Page URL in History</strong>
-              <span>Recommended OFF — SnapScroll never reads visited URLs by default</span>
-            </div>
-            <button class="switch" id="setSaveUrl" role="switch" aria-checked="false"><span class="switch-thumb"></span></button>
-          </div>
-          <div class="s-row">
-            <div>
-              <strong>Auto-Blur Emails, Phones &amp; Cards</strong>
-              <span>Default OFF — creates removable boxes so you can click &amp; Unblur anytime</span>
-            </div>
-            <button class="switch" id="setAutoBlur" role="switch" aria-checked="false"><span class="switch-thumb"></span></button>
-          </div>
-          <div class="s-row">
-            <div>
-              <strong>Local Storage Used</strong>
-              <span id="storageMeterText">Calculating...</span>
-            </div>
-            <button class="btn danger-ghost sm" id="settingsClearStorageBtn">Free Space</button>
-          </div>
-        </section>
-
-        <section class="settings-card">
-          <h3>Watermark / Brand Stamp</h3>
-          <div class="s-row">
-            <div>
-              <strong>Enable Watermark on Exports</strong>
-              <span>Adds a subtle brand stamp on PNG / JPEG / WebP / PDF exports</span>
-            </div>
-            <button class="switch" id="setWatermarkEnabled" role="switch" aria-checked="false"><span class="switch-thumb"></span></button>
-          </div>
-          <div class="s-row">
-            <div>
-              <strong>Watermark Text</strong>
-              <span>Your brand, name, or handle</span>
-            </div>
-            <input type="text" id="setWatermarkText" class="text-input" placeholder="e.g. @yourhandle" />
-          </div>
-          <div class="s-row">
-            <div>
-              <strong>Position</strong>
-              <span>Where the stamp appears</span>
-            </div>
-            <select id="setWatermarkPos" class="select">
-              <option value="bottom-right">Bottom Right</option>
-              <option value="bottom-left">Bottom Left</option>
-              <option value="top-right">Top Right</option>
-              <option value="top-left">Top Left</option>
-            </select>
-          </div>
-          <div class="s-row">
-            <div>
-              <strong>Opacity</strong>
-              <span id="setWatermarkOpacityVal">45%</span>
-            </div>
-            <input type="range" id="setWatermarkOpacity" min="15" max="100" value="45" />
-          </div>
-        </section>
-
-        <section class="settings-card">
-          <h3>Keyboard Shortcuts</h3>
-          <div class="sc-list">
-            <div class="sc-row"><span>Full Page Capture</span><kbd>Alt + Shift + 1</kbd></div>
-            <div class="sc-row"><span>Visible Area Capture</span><kbd>Alt + Shift + 2</kbd></div>
-            <div class="sc-row"><span>Region Capture</span><kbd>Alt + Shift + 3</kbd></div>
-            <div class="sc-row"><span>Undo / Redo in Editor</span><kbd>Ctrl + Z / Ctrl + Y</kbd></div>
-          </div>
-          <button class="btn ghost sm" id="openShortcutsBtn" style="align-self:flex-start">Customize Shortcuts in Chrome →</button>
-        </section>
-
-        <section class="settings-card">
-          <h3>Updates &amp; Version</h3>
-          <div class="s-row">
-            <div>
-              <strong>Installed Version: <span id="installedVersion">v1.0.0</span></strong>
-              <span id="updateStatusText">Manual check only — zero background network calls</span>
-            </div>
-            <button class="btn primary sm" id="checkUpdateBtn">Check for Updates</button>
-          </div>
-          <a class="btn ghost sm" id="downloadUpdateLink" href="https://github.com/rayyandev-git/snap-scroll/releases" target="_blank" rel="noopener" style="display:none;align-self:flex-start;text-decoration:none">Download Latest Release →</a>
-        </section>
-      </div>
       </div>
     </main>
 

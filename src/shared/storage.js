@@ -137,6 +137,34 @@ const SnapStorage = (() => {
     }
   }
 
+  async function countTempSessions() {
+    try {
+      const db = await openDB();
+      return await new Promise((resolve) => {
+        const tx = db.transaction(TEMP_STORE, 'readonly');
+        const req = tx.objectStore(TEMP_STORE).count();
+        req.onsuccess = () => resolve(req.result || 0);
+        req.onerror = () => resolve(0);
+      });
+    } catch {
+      return 0;
+    }
+  }
+
+  async function clearAllTempSessions() {
+    try {
+      const db = await openDB();
+      return await new Promise((resolve) => {
+        const tx = db.transaction(TEMP_STORE, 'readwrite');
+        tx.objectStore(TEMP_STORE).clear();
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => resolve();
+      });
+    } catch {
+      return undefined;
+    }
+  }
+
   async function getCapture(id) {
     const db = await openDB();
     return new Promise((resolve, reject) => {
@@ -270,6 +298,8 @@ const SnapStorage = (() => {
     getTempSession,
     deleteTempSession,
     pruneOldTempSessions,
+    countTempSessions,
+    clearAllTempSessions,
     saveCapture,
     getCapture,
     listCaptures,
