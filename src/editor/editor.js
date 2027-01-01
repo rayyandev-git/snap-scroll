@@ -3334,6 +3334,18 @@
         };
   }
 
+  function updateFilmstripArrows() {
+    const strip = $('detailFilmstrip');
+    const prev = $('dfPrevBtn');
+    const next = $('dfNextBtn');
+    if (!strip || !prev || !next) return;
+    const maxScroll = Math.max(0, strip.scrollWidth - strip.clientWidth);
+    prev.disabled = strip.scrollLeft <= 2;
+    next.disabled = strip.scrollLeft >= maxScroll - 2;
+    prev.style.display = maxScroll <= 2 ? 'none' : 'grid';
+    next.style.display = maxScroll <= 2 ? 'none' : 'grid';
+  }
+
   async function renderDetailFilmstrip(activeId) {
     const strip = $('detailFilmstrip');
     const items = await SnapStorage.listCaptures();
@@ -3346,6 +3358,7 @@
       el.addEventListener('click', () => openDetailView(it.id));
       strip.appendChild(el);
     });
+    requestAnimationFrame(updateFilmstripArrows);
   }
 
   async function openDetailView(id) {
@@ -3378,6 +3391,24 @@
   }
 
   function bindDetailEvents() {
+    const strip = $('detailFilmstrip');
+    const scrollStripBy = (dir) => {
+      if (!strip) return;
+      const step = Math.max(320, Math.round(strip.clientWidth * 0.72));
+      const maxScroll = Math.max(0, strip.scrollWidth - strip.clientWidth);
+      const target = Math.max(0, Math.min(maxScroll, strip.scrollLeft + dir * step));
+      gsap.to(strip, {
+        scrollLeft: target,
+        duration: 0.34,
+        ease: 'power2.out',
+        onUpdate: updateFilmstripArrows,
+        onComplete: updateFilmstripArrows
+      });
+    };
+    $('dfPrevBtn')?.addEventListener('click', () => scrollStripBy(-1));
+    $('dfNextBtn')?.addEventListener('click', () => scrollStripBy(1));
+    strip?.addEventListener('scroll', updateFilmstripArrows, { passive: true });
+    window.addEventListener('resize', updateFilmstripArrows);
     $('detailBackBtn').addEventListener('click', () => switchView('history'));
 
     $('detailMetaJson').addEventListener('input', () => {
