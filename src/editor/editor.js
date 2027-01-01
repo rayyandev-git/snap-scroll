@@ -2174,6 +2174,30 @@
       e.preventDefault();
       applyZoom(zoom * (e.deltaY < 0 ? 1.12 : 0.89), false);
     }, { passive: false });
+
+    // Fix browser Right-Click -> "Copy image" / "Save image as":
+    // overlayCanvas normally only holds transparent annotations; paint the full composite
+    // (base image + all shapes, without selection chrome) right when the context menu opens!
+    overlayCanvas.addEventListener('contextmenu', () => {
+      if (!mainCanvas.width || !mainCanvas.height) return;
+      overlayCtx.clearRect(0, 0, overlayCanvas.width, overlayCanvas.height);
+      overlayCtx.drawImage(mainCanvas, 0, 0);
+      for (const obj of annotations) {
+        drawAnnotation(overlayCtx, obj);
+      }
+      // Restore crisp transparent overlay + selection handles cleanly after menu interaction
+      const restore = () => {
+        window.removeEventListener('mousemove', restore);
+        window.removeEventListener('mousedown', restore);
+        window.removeEventListener('keydown', restore);
+        renderOverlay();
+      };
+      setTimeout(() => {
+        window.addEventListener('mousemove', restore, { once: true });
+        window.addEventListener('mousedown', restore, { once: true });
+        window.addEventListener('keydown', restore, { once: true });
+      }, 120);
+    });
   }
 
   // Export & Copy
