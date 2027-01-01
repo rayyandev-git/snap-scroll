@@ -125,6 +125,7 @@ async function handleFullPageCapture(options = {}) {
       stops.push(maxScrollY);
     }
 
+    let maxActualY = 0;
     const tiles = [];
     for (let i = 0; i < stops.length; i++) {
       if (state.cancelled) {
@@ -132,7 +133,7 @@ async function handleFullPageCapture(options = {}) {
       }
 
       const targetY = stops[i];
-      const pct = Math.round(((i) / stops.length) * 90) + 5;
+      const pct = Math.round((i / stops.length) * 90) + 5;
       state.progress = pct;
       state.stepLabel = `Capturing section ${i + 1} of ${stops.length}...`;
       setBadge(`${i + 1}/${stops.length}`);
@@ -176,12 +177,17 @@ async function handleFullPageCapture(options = {}) {
         total: stops.length,
         preview: dataUrl
       });
+      const actualY = scrollResp?.actualY ?? targetY;
+      if (actualY > maxActualY) maxActualY = actualY;
       tiles.push({
         dataUrl,
-        y: scrollResp?.actualY ?? targetY,
+        y: actualY,
         x: 0
       });
     }
+
+    // Account for pages that expanded while scrolling (lazy content / dynamic sections)
+    const finalTotalHeight = Math.max(totalHeight, maxActualY + viewportHeight);
 
     // Optional non-destructive Auto-Blur (default OFF in Settings)
     let redactRects = [];
@@ -206,7 +212,7 @@ async function handleFullPageCapture(options = {}) {
       // Privacy first: only store page URL if user explicitly enabled it in Settings
       url: settings.savePageUrl ? (tab.url || '') : '',
       totalWidth,
-      totalHeight,
+      totalHeight: finalTotalHeight,
       viewportWidth,
       viewportHeight,
       dpr: dpr || 1,

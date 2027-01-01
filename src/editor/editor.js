@@ -1225,12 +1225,17 @@
       }
 
       const thumbCanvas = document.createElement('canvas');
-      const tw = 420;
-      const scale = Math.min(1, tw / comp.width);
-      thumbCanvas.width = Math.round(comp.width * scale);
-      thumbCanvas.height = Math.min(340, Math.round(comp.height * scale));
-      thumbCanvas.getContext('2d').drawImage(comp, 0, 0, thumbCanvas.width, thumbCanvas.height / scale, 0, 0, thumbCanvas.width, thumbCanvas.height);
-      const thumbnail = thumbCanvas.toDataURL('image/jpeg', 0.72);
+      const tw = 480;
+      const th = 300; // Exact 16:10 aspect matching .h-thumb CSS (ZERO squishing!)
+      const srcW = comp.width;
+      const srcH = Math.min(comp.height, Math.round(srcW * (th / tw)));
+      thumbCanvas.width = tw;
+      thumbCanvas.height = Math.max(1, Math.round((srcH / srcW) * tw));
+      const tctx = thumbCanvas.getContext('2d');
+      tctx.fillStyle = '#ffffff';
+      tctx.fillRect(0, 0, thumbCanvas.width, thumbCanvas.height);
+      tctx.drawImage(comp, 0, 0, srcW, srcH, 0, 0, thumbCanvas.width, thumbCanvas.height);
+      const thumbnail = thumbCanvas.toDataURL('image/jpeg', 0.78);
 
       await SnapStorage.saveCapture({
         id,
@@ -1305,10 +1310,19 @@
     } else {
       const scaleY = firstImg.height / (session.viewportHeight || firstImg.height);
       const rawW = firstImg.width;
-      const rawH = Math.round((session.totalHeight || session.viewportHeight) * scaleY);
-      const downscale = rawH > MAX_CANVAS_HEIGHT ? MAX_CANVAS_HEIGHT / rawH : 1;
-      const outW = Math.round(rawW * downscale);
-      const outH = Math.round(rawH * downscale);
+      const baseH = Math.round((session.totalHeight || session.viewportHeight) * scaleY);
+      // Ensure canvas is tall enough for EVERY captured tile (prevents bottom truncation on 12+ scroll pages!)
+      const maxTileBottom = session.tiles.reduce(
+        (m, t) => Math.max(m, Math.round(t.y * scaleY) + firstImg.height),
+        baseH
+      );
+      const rawH = Math.max(baseH, maxTileBottom);
+      const MAX_CANVAS_AREA = 26000000; // safe Chrome/GPU backing-store area limit
+      const hScale = rawH > MAX_CANVAS_HEIGHT ? MAX_CANVAS_HEIGHT / rawH : 1;
+      const areaScale = rawW * rawH > MAX_CANVAS_AREA ? Math.sqrt(MAX_CANVAS_AREA / (rawW * rawH)) : 1;
+      const downscale = Math.min(1, hScale, areaScale);
+      const outW = Math.max(1, Math.round(rawW * downscale));
+      const outH = Math.max(1, Math.round(rawH * downscale));
 
       const c = document.createElement('canvas');
       c.width = outW;
@@ -1321,10 +1335,11 @@
         const tile = session.tiles[i];
         const img = i === 0 ? firstImg : await loadImage(tile.dataUrl);
         const destY = Math.round(tile.y * scaleY * downscale);
-        ctx.drawImage(img, 0, destY, outW, Math.round(img.height * downscale));
+        const drawH = Math.round(img.height * downscale);
+        ctx.drawImage(img, 0, 0, img.width, img.height, 0, destY, outW, drawH);
       }
       setCanvasImage(c);
-      if (downscale < 1) showToast('Page was very tall — auto-scaled for smooth editing');
+      if (downscale < 1) showToast('Tall page auto-scaled so every section is preserved');
       // Convert optional Auto-Blur detections into removable/unblurrable redact objects!
       if (settings.autoBlur && Array.isArray(session.redactRects) && session.redactRects.length > 0) {
         const sx = firstImg.width / (session.viewportWidth || firstImg.width);
