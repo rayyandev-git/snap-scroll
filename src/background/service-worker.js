@@ -848,9 +848,10 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         day.youtubeLogs.unshift(item);
         day.youtubeLogs = day.youtubeLogs.slice(0, 40);
       }
-      item.watchedSec = Math.min(item.durationSec || 99999, (item.watchedSec || 0) + (msg.watchedDelta || 5));
+      const addSec = Math.max(0, Math.round(Number(msg.watchedDelta) || 0));
+      item.watchedSec = Math.min(item.durationSec || 999999, (item.watchedSec || 0) + addSec);
       if (msg.durationSec > 0) item.durationSec = msg.durationSec;
-      if (msg.title) item.title = msg.title;
+      if (msg.title && msg.title !== 'YouTube') item.title = msg.title;
       if (msg.channel) item.channel = msg.channel;
       if (msg.caption && !item.caption) item.caption = msg.caption.slice(0, 160);
       item.ts = Date.now();

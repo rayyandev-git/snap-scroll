@@ -462,20 +462,45 @@
   }
 
   // ---- YouTube Shorts & Long Video Watch Tracker ----
+  function grabYouTubeTitle(kind) {
+    const selectors = kind === 'short'
+      ? [
+          'yt-shorts-video-title-view-model',
+          'h2.ytShortsVideoTitleViewModelShortsVideoTitle',
+          'ytd-reel-player-header-renderer h2'
+        ]
+      : [
+          'h1.ytd-watch-metadata yt-formatted-string',
+          'ytd-watch-metadata h1',
+          '#title h1 yt-formatted-string',
+          'h1.title'
+        ];
+    for (const sel of selectors) {
+      const txt = (document.querySelector(sel)?.textContent || '').trim();
+      if (txt) return txt.slice(0, 120);
+    }
+    return String(document.title || (kind === 'short' ? 'YouTube Short' : 'YouTube Video'))
+      .replace(/^\(\d+\)\s*/, '')
+      .replace(/\s*-\s*YouTube$/i, '')
+      .trim()
+      .slice(0, 120);
+  }
+
   function checkYouTube() {
-    if (!isYouTube || document.hidden) return;
+    if (!isYouTube) return;
     const path = location.pathname;
-    const video = document.querySelector('video');
-    if (!video) return;
+    const video = pickVisibleActiveVideo();
 
     if (path.startsWith('/shorts/')) {
+      if (document.hidden) return;
       const sid = path.split('/shorts/')[1]?.split(/[?/]/)[0] || '';
       const rKey = `yt_${sid}`;
       const cap = grabActiveCaptionSnippet();
+      const dur = video && Number.isFinite(video.duration) ? Math.round(video.duration) : 0;
       if (sid) bindReplayWatcher(rKey, 'youtube');
       if (sid && !seenReels.has(rKey)) {
         seenReels.add(rKey);
-        send({ type: 'FOCUS_SHORT_SCROLLED', id: rKey, platform: 'youtube', caption: cap, durationSec: Math.round(video.duration || 0) }).then((res) => {
+        send({ type: 'FOCUS_SHORT_SCROLLED', id: rKey, platform: 'youtube', caption: cap, durationSec: dur }).then((res) => {
           if (res && typeof res.count === 'number') {
             pillState.count = res.count;
             pillState.limit = res.limit || 20;
@@ -487,17 +512,16 @@
       } else {
         updatePill(false);
       }
-      if (!video.paused && video.readyState >= 2) {
-        const titleEl = document.querySelector('yt-shorts-video-title-view-model, h2.ytShortsVideoTitleViewModelShortsVideoTitle');
+      if (sid && video && !video.paused && video.readyState >= 1) {
         send({
           type: 'FOCUS_YT_TICK',
-          id: sid || path,
+          id: sid,
           kind: 'short',
-          title: (titleEl?.textContent || document.title || 'YouTube Short').replace(/ - YouTube$/i, '').trim().slice(0, 110),
+          title: grabYouTubeTitle('short'),
           channel: grabYouTubeChannel(),
           caption: cap,
           watchedDelta: 5,
-          durationSec: Math.round(video.duration || 0)
+          durationSec: dur
         });
       }
       return;
@@ -509,24 +533,43 @@
       const vid = new URLSearchParams(location.search).get('v') || '';
       if (!vid) return;
       const now = Date.now();
-      if (vid !== lastYtKey) {
+      const title = grabYouTubeTitle('long');
+      const channel = grabYouTubeChannel();
+      const caption = grabActiveCaptionSnippet();
+      const dur = video && Number.isFinite(video.duration) ? Math.round(video.duration) : 0;
+      const isNewVideo = vid !== lastYtKey;
+
+      if (isNewVideo) {
         lastYtKey = vid;
         lastYtSent = now;
+        // Register the video in YouTube Log immediately on open (even before first 5s tick)
+        if (!document.hidden) {
+          send({
+            type: 'FOCUS_YT_TICK',
+            id: vid,
+            kind: 'long',
+            title,
+            channel,
+            caption,
+            watchedDelta: 0,
+            durationSec: dur
+          });
+        }
+        return;
       }
-      if (!video.paused && video.readyState >= 2) {
-        const titleEl = document.querySelector('h1.ytd-watch-metadata yt-formatted-string, h1.title');
-        const title = (titleEl?.textContent || document.title || 'YouTube Video').replace(/ - YouTube$/i, '').trim().slice(0, 110);
-        const delta = Math.min(10, Math.max(1, Math.round((now - lastYtSent) / 1000)));
+
+      if (video && !video.paused && video.readyState >= 1) {
+        const delta = Math.min(12, Math.max(1, Math.round((now - lastYtSent) / 1000)));
         lastYtSent = now;
         send({
           type: 'FOCUS_YT_TICK',
           id: vid,
           kind: 'long',
           title,
-          channel: grabYouTubeChannel(),
-          caption: grabActiveCaptionSnippet(),
+          channel,
+          caption,
           watchedDelta: delta,
-          durationSec: Math.round(video.duration || 0)
+          durationSec: dur
         });
       } else {
         lastYtSent = now;
