@@ -22,12 +22,14 @@ A fast, privacy-first Chrome Extension (Manifest V3) built as an open, local alt
 - **Local History & Tags** — Filter by `Work`, `Bugs`, `Design`, `Other`, search, reopen, merge multiple captures side-by-side/vertically, or export combined PDF.
 - **100% GSAP Animations** — Local bundled `lib/gsap.min.js`, zero CSS transitions/keyframes.
 
-## How to Install in Chrome
-1. Open Chrome and go to `chrome://extensions/`
-2. Enable **Developer mode** (top-right toggle).
+## How to Install in Chrome & Microsoft Edge
+1. Open Chrome (`chrome://extensions/`) **or** Microsoft Edge (`edge://extensions/`).
+2. Enable **Developer mode**.
 3. Click **Load unpacked**.
 4. Select this folder: `SnapScroll`
 5. Pin **SnapScroll** to your toolbar and enjoy private captures!
+
+> **Microsoft Edge Add-ons Store ($0 FREE Auto-Updates):** See **[docs/EDGE-STORE.md](docs/EDGE-STORE.md)** and run `.\build-edge.ps1` to generate a clean store-ready ZIP package.
 
 ![How to install SnapScroll in Chrome — Developer mode toggle & Load unpacked guide](docs/install-guide.png)
 

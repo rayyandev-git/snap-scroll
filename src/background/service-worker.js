@@ -67,11 +67,13 @@ async function getActiveTab() {
     url.startsWith('chrome://') ||
     url.startsWith('chrome-extension://') ||
     url.startsWith('edge://') ||
+    url.startsWith('extension://') ||
     url.startsWith('about:') ||
     url.startsWith('https://chrome.google.com/webstore') ||
-    url.startsWith('https://chromewebstore.google.com')
+    url.startsWith('https://chromewebstore.google.com') ||
+    url.startsWith('https://microsoftedge.microsoft.com/addons')
   ) {
-    throw new Error('Chrome protects system & Web Store pages from screenshot capture.');
+    throw new Error('This browser protects system & Add-on Store pages from screenshot capture.');
   }
   return tab;
 }
