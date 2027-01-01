@@ -2872,22 +2872,46 @@
         statusEl.textContent = 'Checking GitHub Releases...';
         linkEl.style.display = 'none';
         try {
+          let latest = null;
+          let downloadUrl = 'https://github.com/rayyandev-git/snap-scroll/releases/latest';
+
           const resp = await fetch('https://api.github.com/repos/rayyandev-git/snap-scroll/releases/latest', {
             cache: 'no-store'
           });
-          if (resp.status === 404) {
-            statusEl.textContent = `You're on v${curVer} (no release tag published yet).`;
+          if (resp.ok) {
+            const data = await resp.json();
+            latest = data.tag_name || data.name;
+            downloadUrl = data.html_url || downloadUrl;
+          } else if (resp.status === 404) {
+            // Fallback to git tags if no published GitHub Release exists yet
+            const tResp = await fetch('https://api.github.com/repos/rayyandev-git/snap-scroll/tags?per_page=10', {
+              cache: 'no-store'
+            });
+            if (tResp.ok) {
+              const tags = await tResp.json();
+              if (Array.isArray(tags) && tags.length > 0) {
+                const best = tags
+                  .map((t) => t.name)
+                  .sort((a, b) => (isNewerVersion(a, b) ? -1 : isNewerVersion(b, a) ? 1 : 0))[0];
+                latest = best;
+                downloadUrl = `https://github.com/rayyandev-git/snap-scroll/archive/refs/tags/${encodeURIComponent(best)}.zip`;
+              }
+            }
+          } else {
+            throw new Error(`HTTP ${resp.status}`);
+          }
+
+          if (!latest) {
+            statusEl.textContent = `You're on v${curVer} (no releases or tags yet).`;
             linkEl.href = 'https://github.com/rayyandev-git/snap-scroll';
             linkEl.textContent = 'Open GitHub Repo →';
             linkEl.style.display = 'inline-flex';
             return;
           }
-          if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-          const data = await resp.json();
-          const latest = data.tag_name || data.name || curVer;
+
           if (isNewerVersion(latest, curVer)) {
             statusEl.textContent = `Update ${latest} available! Download & reload in Chrome.`;
-            linkEl.href = data.html_url || 'https://github.com/rayyandev-git/snap-scroll/releases/latest';
+            linkEl.href = downloadUrl;
             linkEl.textContent = `Download ${latest} →`;
             linkEl.style.display = 'inline-flex';
             showToast(`Update ${latest} available!`);
