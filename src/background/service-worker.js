@@ -740,6 +740,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
           watchedSec: 0,
           durationSec: durationSec || 0,
           replays: 0,
+          views: 1,
           firstSeenTs: Date.now(),
           lastSeenTs: Date.now(),
           category: cat
@@ -753,6 +754,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
           entry.category = SnapFocus.classifyMediaContent({ title: caption, caption, kind: 'short' });
         }
         if (durationSec > 0) entry.durationSec = durationSec;
+        entry.views = Math.max(1, entry.views || 1);
         entry.lastSeenTs = Date.now();
         entry.rating = SnapFocus.rateReelEntry(entry);
       }
@@ -768,7 +770,15 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         }
         day.reelsCount = (day.reelsCount || 0) + 1;
       }
-      if (id) ensureReelEntry(id, msg.platform || 'instagram', msg.caption || '', msg.durationSec || 0);
+      if (id) {
+        const existed = day.reelLogs.find((r) => r.id === id);
+        const entry = ensureReelEntry(id, msg.platform || 'instagram', msg.caption || '', msg.durationSec || 0);
+        // If user came back to the same reel after 10s, count as another watch in the same row
+        if (existed && Date.now() - (existed.lastSeenTs || 0) > 10000) {
+          entry.views = (entry.views || 1) + 1;
+          entry.rating = SnapFocus.rateReelEntry(entry);
+        }
+      }
       await SnapFocus.saveDayData(day);
       sendResponse({
         ok: true,

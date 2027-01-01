@@ -3948,10 +3948,33 @@
       });
     }
 
-    // Reels & Loops Log (IG / FB / TT / YT with replay count & rating!)
+    // Reels & Loops Log — ONE grouped row per Reel with clear "Watched N×" badge!
     const reelsEl = $('focusReelsList');
     if (reelsEl) {
-      const rLogs = day.reelLogs || [];
+      const rawLogs = day.reelLogs || [];
+      // Merge defensively by reel ID so a repeated reel ALWAYS shows as 1 row
+      const mergedMap = new Map();
+      rawLogs.forEach((r) => {
+        const key = `${r.platform || 'ig'}_${r.id}`;
+        if (!mergedMap.has(key)) {
+          mergedMap.set(key, {
+            ...r,
+            watchedSec: r.watchedSec || 0,
+            replays: r.replays || 0,
+            views: Math.max(1, r.views || 1)
+          });
+        } else {
+          const prev = mergedMap.get(key);
+          prev.watchedSec += r.watchedSec || 0;
+          prev.replays += r.replays || 0;
+          prev.views += Math.max(1, r.views || 1);
+          prev.lastSeenTs = Math.max(prev.lastSeenTs || 0, r.lastSeenTs || 0);
+          if (!prev.caption && r.caption) prev.caption = r.caption;
+          if (!prev.durationSec && r.durationSec) prev.durationSec = r.durationSec;
+        }
+      });
+      const rLogs = Array.from(mergedMap.values()).sort((a, b) => (b.lastSeenTs || 0) - (a.lastSeenTs || 0));
+
       reelsEl.innerHTML = '';
       if (rLogs.length === 0) {
         reelsEl.innerHTML = '<div class="fl-empty">No Reels or Shorts tracked yet today.</div>';
@@ -3959,14 +3982,15 @@
         rLogs.slice(0, 20).forEach((r) => {
           const pMap = { instagram: ['IG', 'ig'], facebook: ['FB', 'fb'], tiktok: ['TT', 'tt'], youtube: ['YT', 'yt'] };
           const [pShort, pCls] = pMap[r.platform] || ['RL', ''];
+          const totalPlays = Math.max(1, (r.views || 1) + (r.replays || 0));
           const rating = typeof SnapFocus.rateReelEntry === 'function' ? SnapFocus.rateReelEntry(r) : (r.rating || { label: 'Neutral', cls: 'neutral' });
           const cleanCap = r.caption || r.id.replace(/^(ig|fb|tt|yt)_/, '');
           const row = document.createElement('div');
           row.className = 'fl-row';
           row.innerHTML = `
             <div class="fl-main">
-              <strong title="${cleanCap}"><span class="plat-badge ${pCls}">${pShort}</span>${cleanCap}</strong>
-              <small>${SnapFocus.formatDuration(r.watchedSec || 0)}${r.durationSec ? ` / ${SnapFocus.formatDuration(r.durationSec)}` : ''} • ↻ ${r.replays || 0}× replay • ${SnapStorage.formatTimeAgo(r.lastSeenTs || r.firstSeenTs || Date.now())}</small>
+              <strong title="${cleanCap}"><span class="plat-badge ${pCls}">${pShort}</span>${cleanCap}<span class="reel-views-badge${totalPlays >= 2 ? ' multi' : ''}">${totalPlays}× watched</span></strong>
+              <small>${SnapFocus.formatDuration(r.watchedSec || 0)}${r.durationSec ? ` / ${SnapFocus.formatDuration(r.durationSec)}` : ''} • ${SnapStorage.formatTimeAgo(r.lastSeenTs || r.firstSeenTs || Date.now())}</small>
             </div>
             <span class="cat-pill ${rating.cls}">${rating.label}</span>
           `;
