@@ -83,6 +83,29 @@ async function openEditorWithSession(sessionId, mode = 'editor') {
   await chrome.tabs.create({ url });
 }
 
+// Shared helper: runs optional Auto-Blur & Option A Text Layer across ALL 4 capture modes
+async function collectCaptureExtras(tabId, settings, mode) {
+  let redactRects = [];
+  let textBlocks = [];
+  let chatText = '';
+  try {
+    await ensureContentScript(tabId);
+    if (settings.autoBlur) {
+      const det = await chrome.tabs.sendMessage(tabId, { type: 'SNAP_DETECT_SENSITIVE', mode }).catch(() => null);
+      if (det?.ok && Array.isArray(det.rects)) redactRects = det.rects;
+    }
+    if (settings.copyTextEnabled !== false) {
+      const tx = await chrome.tabs.sendMessage(tabId, { type: 'SNAP_COLLECT_TEXT', mode }).catch(() => null);
+      if (tx?.ok && Array.isArray(tx.blocks)) textBlocks = tx.blocks;
+    }
+    if (mode === 'element') {
+      const ct = await chrome.tabs.sendMessage(tabId, { type: 'SNAP_COLLECT_CHAT_TEXT' }).catch(() => null);
+      if (ct?.ok && ct.text) chatText = ct.text;
+    }
+  } catch {}
+  return { redactRects, textBlocks, chatText };
+}
+
 async function handleFullPageCapture(options = {}) {
   if (state.capturing) throw new Error('A capture is already in progress.');
 
@@ -191,12 +214,8 @@ async function handleFullPageCapture(options = {}) {
     // Account for pages that expanded while scrolling (lazy content / dynamic sections)
     const finalTotalHeight = Math.max(totalHeight, maxActualY + viewportHeight);
 
-    // Optional non-destructive Auto-Blur (default OFF in Settings)
-    let redactRects = [];
-    if (settings.autoBlur) {
-      const det = await chrome.tabs.sendMessage(tab.id, { type: 'SNAP_DETECT_SENSITIVE' }).catch(() => null);
-      if (det?.ok && Array.isArray(det.rects)) redactRects = det.rects;
-    }
+    // Collect optional Auto-Blur rects + Option A lightweight text layer
+    const { redactRects, textBlocks } = await collectCaptureExtras(tab.id, settings, 'fullpage');
 
     // Restore page immediately before opening editor
     await chrome.tabs.sendMessage(tab.id, { type: 'SNAP_CLEANUP' }).catch(() => {});
@@ -220,6 +239,7 @@ async function handleFullPageCapture(options = {}) {
       dpr: dpr || 1,
       tiles,
       redactRects,
+      textBlocks,
       createdAt: Date.now()
     });
 
@@ -255,6 +275,7 @@ async function handleVisibleCapture() {
   setBadge('...');
 
   try {
+    const { redactRects, textBlocks } = await collectCaptureExtras(tab.id, settings, 'visible');
     const dataUrl = await captureTabSafe(tab.windowId);
     const sessionId = `sess_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
     await SnapStorage.saveTempSession({
@@ -264,6 +285,10 @@ async function handleVisibleCapture() {
       url: settings.savePageUrl ? (tab.url || '') : '',
       tiles: [{ dataUrl, x: 0, y: 0 }],
       dpr: 1,
+      viewportWidth: tab.width || 0,
+      viewportHeight: tab.height || 0,
+      redactRects,
+      textBlocks,
       createdAt: Date.now()
     });
     setBadge('');
@@ -293,6 +318,7 @@ async function finalizeRegionCapture(rect, senderTab) {
   try {
     // Allow overlay removal frame to settle
     await sleep(120);
+    const { redactRects, textBlocks } = await collectCaptureExtras(tab.id, settings, 'region');
     const dataUrl = await captureTabSafe(tab.windowId);
     const sessionId = `sess_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
     await SnapStorage.saveTempSession({
@@ -303,6 +329,8 @@ async function finalizeRegionCapture(rect, senderTab) {
       tiles: [{ dataUrl, x: 0, y: 0 }],
       cropRect: rect,
       dpr: rect.dpr || 1,
+      redactRects,
+      textBlocks,
       createdAt: Date.now()
     });
     setBadge('');
@@ -380,6 +408,7 @@ async function handleElementCapture(info, senderTab) {
       });
     }
 
+    const { redactRects, chatText } = await collectCaptureExtras(tab.id, settings, 'element');
     await chrome.tabs.sendMessage(tab.id, { type: 'SNAP_EL_CLEANUP' }).catch(() => {});
 
     const sessionId = `sess_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
@@ -395,6 +424,8 @@ async function handleElementCapture(info, senderTab) {
       viewportHeight: info?.viewportHeight || 0,
       dpr: dpr || 1,
       tiles,
+      redactRects,
+      chatText,
       createdAt: Date.now()
     });
 
@@ -484,6 +515,24 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       rgb: msg.rgb,
       url: msg.url || ''
     }).then((rec) => sendResponse({ ok: true, rec })).catch((e) => sendResponse({ ok: false, error: e.message }));
+    return true;
+  }
+
+  if (msg.type === 'SNAP_LIVE_RULER_START') {
+    getActiveTab().then(async (tab) => {
+      await ensureContentScript(tab.id);
+      await chrome.tabs.sendMessage(tab.id, { type: 'SNAP_START_RULER' });
+      sendResponse({ ok: true });
+    }).catch((e) => sendResponse({ ok: false, error: e.message }));
+    return true;
+  }
+
+  if (msg.type === 'SNAP_TABLE_CSV_START') {
+    getActiveTab().then(async (tab) => {
+      await ensureContentScript(tab.id);
+      await chrome.tabs.sendMessage(tab.id, { type: 'SNAP_START_TABLE_CSV' });
+      sendResponse({ ok: true });
+    }).catch((e) => sendResponse({ ok: false, error: e.message }));
     return true;
   }
 

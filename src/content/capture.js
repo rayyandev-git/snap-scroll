@@ -545,23 +545,70 @@
     activeScrollEl = null;
   }
 
-  // On-demand sensitive text rect detector (runs ONLY when user enables Auto-Blur in Settings)
-  function detectSensitiveRects() {
+  function isInsideFixed(el) {
+    let cur = el && el.nodeType === 1 ? el : el?.parentElement;
+    while (cur && cur !== document.body && cur !== document.documentElement) {
+      const pos = window.getComputedStyle(cur).position;
+      if (pos === 'fixed') return true;
+      cur = cur.parentElement;
+    }
+    return false;
+  }
+
+  // On-demand sensitive text & INPUT detector (emails, passwords, phones, cards)
+  // Runs ONLY when user enables Auto-Blur in Settings. Works for fullpage, visible, region & element!
+  function detectSensitiveRects(mode = 'fullpage') {
     const rects = [];
     const emailRe = /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g;
     const phoneRe = /(?:\+?\d{1,3}[\s.-]?)?(?:\(?\d{3}\)?[\s.-]?\d{3}[\s.-]?\d{4})/g;
     const cardRe = /\b(?:\d{4}[\s-]?){3}\d{3,4}\b/g;
+    const addScroll = mode === 'fullpage';
 
+    const pushRect = (el, r, kind) => {
+      if (!r || r.width < 12 || r.height < 8) return;
+      const fixed = isInsideFixed(el);
+      const sx = addScroll && !fixed ? window.scrollX : 0;
+      const sy = addScroll && !fixed ? window.scrollY : 0;
+      rects.push({ x: r.left + sx, y: r.top + sy, w: r.width, h: r.height, kind });
+    };
+
+    // 1) Scan form inputs (password, email, tel, card fields — previously completely missed!)
+    const inputSelector = [
+      'input[type="password"]',
+      'input[type="email"]',
+      'input[type="tel"]',
+      'input[name*="pass" i]',
+      'input[id*="pass" i]',
+      'input[name*="email" i]',
+      'input[name*="card" i]',
+      'input[name*="cvv" i]',
+      'input[autocomplete*="password" i]',
+      'input[autocomplete*="cc-" i]'
+    ].join(',');
+    const inputs = document.querySelectorAll(inputSelector);
+    for (let i = 0; i < inputs.length && rects.length < 150; i++) {
+      const inp = inputs[i];
+      const cs = window.getComputedStyle(inp);
+      if (cs.display === 'none' || cs.visibility === 'hidden' || Number(cs.opacity) === 0) continue;
+      // Blur password/sensitive input always if non-empty OR type=password (shows dots)
+      const val = String(inp.value || '');
+      if (inp.type === 'password' || val.length >= 3) {
+        pushRect(inp, inp.getBoundingClientRect(), inp.type === 'password' ? 'password' : 'input');
+      }
+    }
+
+    // 2) Scan visible text nodes for emails, phones & card numbers
     const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
     let node;
-    let count = 0;
-    while ((node = walker.nextNode()) && count < 120) {
+    while ((node = walker.nextNode()) && rects.length < 150) {
       const text = node.nodeValue;
       if (!text || text.length < 6) continue;
       const parent = node.parentElement;
       if (!parent) continue;
       const tag = parent.tagName;
       if (tag === 'SCRIPT' || tag === 'STYLE' || tag === 'NOSCRIPT') continue;
+      const cs = window.getComputedStyle(parent);
+      if (cs.display === 'none' || cs.visibility === 'hidden' || Number(cs.opacity) === 0) continue;
 
       const patterns = [
         { re: emailRe, kind: 'email' },
@@ -571,27 +618,185 @@
       for (const { re, kind } of patterns) {
         re.lastIndex = 0;
         let m;
-        while ((m = re.exec(text)) !== null && count < 120) {
+        while ((m = re.exec(text)) !== null && rects.length < 150) {
           try {
             const range = document.createRange();
             range.setStart(node, m.index);
             range.setEnd(node, m.index + m[0].length);
-            const r = range.getBoundingClientRect();
-            if (r.width >= 16 && r.height >= 8) {
-              rects.push({
-                x: r.left + window.scrollX,
-                y: r.top + window.scrollY,
-                w: r.width,
-                h: r.height,
-                kind
-              });
-              count++;
-            }
+            pushRect(parent, range.getBoundingClientRect(), kind);
           } catch {}
         }
       }
     }
     return rects;
+  }
+
+  // Option A Zero-Bloat Text Layer: lightweight bbox + text for exact Copy Text from Image
+  function collectTextLayer(mode = 'fullpage') {
+    const blocks = [];
+    const addScroll = mode === 'fullpage';
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    let node;
+    while ((node = walker.nextNode()) && blocks.length < 700) {
+      const raw = (node.nodeValue || '').replace(/\s+/g, ' ').trim();
+      if (!raw || raw.length < 2) continue;
+      const parent = node.parentElement;
+      if (!parent) continue;
+      const tag = parent.tagName;
+      if (tag === 'SCRIPT' || tag === 'STYLE' || tag === 'NOSCRIPT' || tag === 'SVG') continue;
+      const cs = window.getComputedStyle(parent);
+      if (cs.display === 'none' || cs.visibility === 'hidden' || Number(cs.opacity) === 0) continue;
+      try {
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        const r = range.getBoundingClientRect();
+        if (r.width >= 6 && r.height >= 6) {
+          const fixed = isInsideFixed(parent);
+          const sx = addScroll && !fixed ? window.scrollX : 0;
+          const sy = addScroll && !fixed ? window.scrollY : 0;
+          blocks.push({
+            x: Math.round(r.left + sx),
+            y: Math.round(r.top + sy),
+            w: Math.round(r.width),
+            h: Math.round(r.height),
+            t: raw.slice(0, 300)
+          });
+        }
+      } catch {}
+    }
+    return blocks;
+  }
+
+  function collectChatMarkdown() {
+    if (!activeScrollEl) return '';
+    const text = (activeScrollEl.innerText || '').trim();
+    return text.slice(0, 30000);
+  }
+
+  // Optional Live Page Pixel Ruler Overlay
+  function startLiveRulerOverlay() {
+    if (regionCleanup) regionCleanup();
+    const overlay = document.createElement('div');
+    Object.assign(overlay.style, {
+      position: 'fixed', inset: '0', zIndex: '2147483647',
+      cursor: 'crosshair', background: 'rgba(9,10,14,0.08)', userSelect: 'none'
+    });
+    const line = document.createElement('div');
+    Object.assign(line.style, {
+      position: 'fixed', display: 'none', height: '2px',
+      background: '#ec4899', transformOrigin: '0 50%', pointerEvents: 'none',
+      boxShadow: '0 0 8px rgba(236,72,153,0.7)'
+    });
+    const badge = document.createElement('div');
+    Object.assign(badge.style, {
+      position: 'fixed', display: 'none', padding: '5px 10px', borderRadius: '999px',
+      background: '#111113', color: '#fff', fontSize: '12px', fontWeight: '700',
+      fontFamily: 'ui-monospace, Menlo, monospace', pointerEvents: 'none',
+      boxShadow: '0 6px 18px rgba(0,0,0,0.4)'
+    });
+    const hint = document.createElement('div');
+    hint.textContent = 'Drag to measure distance in px  •  Esc to exit';
+    Object.assign(hint.style, {
+      position: 'fixed', top: '18px', left: '50%', transform: 'translateX(-50%)',
+      padding: '8px 16px', borderRadius: '999px', background: '#111113', color: '#f4f4f5',
+      fontSize: '12.5px', fontWeight: '600', fontFamily: '-apple-system, Segoe UI, sans-serif',
+      border: '1px solid rgba(236,72,153,0.5)', pointerEvents: 'none'
+    });
+    overlay.appendChild(line); overlay.appendChild(badge); overlay.appendChild(hint);
+    document.documentElement.appendChild(overlay);
+
+    let sx = 0, sy = 0, down = false;
+    const onDown = (e) => { down = true; sx = e.clientX; sy = e.clientY; line.style.display = 'block'; badge.style.display = 'block'; };
+    const onMove = (e) => {
+      if (!down) return;
+      const dx = e.clientX - sx, dy = e.clientY - sy;
+      const dist = Math.hypot(dx, dy);
+      const ang = Math.atan2(dy, dx) * (180 / Math.PI);
+      line.style.left = `${sx}px`; line.style.top = `${sy}px`;
+      line.style.width = `${dist}px`; line.style.transform = `rotate(${ang}deg)`;
+      badge.textContent = `${Math.round(dist)} px  (W: ${Math.abs(Math.round(dx))}, H: ${Math.abs(Math.round(dy))})`;
+      badge.style.left = `${Math.min(window.innerWidth - 190, (sx + e.clientX) / 2 - 70)}px`;
+      badge.style.top = `${Math.max(10, (sy + e.clientY) / 2 - 34)}px`;
+    };
+    const onUp = () => { down = false; };
+    const onKey = (e) => { if (e.key === 'Escape') cleanup(); };
+    const cleanup = () => {
+      overlay.removeEventListener('mousedown', onDown);
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+      window.removeEventListener('keydown', onKey, true);
+      overlay.remove();
+      regionCleanup = null;
+    };
+    regionCleanup = cleanup;
+    overlay.addEventListener('mousedown', onDown);
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+    window.addEventListener('keydown', onKey, true);
+  }
+
+  // Optional Table -> CSV Picker
+  function startTableCsvPicker() {
+    if (regionCleanup) regionCleanup();
+    const box = document.createElement('div');
+    Object.assign(box.style, {
+      position: 'fixed', zIndex: '2147483647', display: 'none', pointerEvents: 'none',
+      border: '2.5px solid #10b981', borderRadius: '8px', background: 'rgba(16,185,129,0.12)'
+    });
+    const hint = document.createElement('div');
+    hint.textContent = 'Hover any HTML <table> & click to export CSV  •  Esc to cancel';
+    Object.assign(hint.style, {
+      position: 'fixed', top: '18px', left: '50%', transform: 'translateX(-50%)',
+      zIndex: '2147483647', padding: '8px 16px', borderRadius: '999px',
+      background: '#111113', color: '#f4f4f5', fontSize: '12.5px', fontWeight: '600',
+      fontFamily: '-apple-system, Segoe UI, sans-serif', border: '1px solid rgba(16,185,129,0.55)', pointerEvents: 'none'
+    });
+    document.documentElement.appendChild(box); document.documentElement.appendChild(hint);
+
+    let hovered = null;
+    const onMove = (e) => {
+      const tbl = document.elementFromPoint(e.clientX, e.clientY)?.closest('table');
+      hovered = tbl || null;
+      if (!tbl) { box.style.display = 'none'; return; }
+      const r = tbl.getBoundingClientRect();
+      box.style.display = 'block';
+      box.style.left = `${r.left}px`; box.style.top = `${r.top}px`;
+      box.style.width = `${r.width}px`; box.style.height = `${r.height}px`;
+    };
+    const onClick = (e) => {
+      e.preventDefault(); e.stopPropagation();
+      const tbl = hovered || document.elementFromPoint(e.clientX, e.clientY)?.closest('table');
+      cleanup();
+      if (!tbl) return;
+      const rows = Array.from(tbl.querySelectorAll('tr')).map((tr) =>
+        Array.from(tr.querySelectorAll('th, td')).map((cell) => {
+          const val = (cell.innerText || '').replace(/\r?\n/g, ' ').replace(/"/g, '""').trim();
+          return `"${val}"`;
+        }).join(',')
+      );
+      const csv = rows.join('\n');
+      const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `snapscroll-table-${Date.now()}.csv`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 4000);
+    };
+    const onKey = (e) => { if (e.key === 'Escape') cleanup(); };
+    const cleanup = () => {
+      window.removeEventListener('mousemove', onMove, true);
+      window.removeEventListener('click', onClick, true);
+      window.removeEventListener('keydown', onKey, true);
+      box.remove(); hint.remove();
+      regionCleanup = null;
+    };
+    regionCleanup = cleanup;
+    window.addEventListener('mousemove', onMove, true);
+    window.addEventListener('click', onClick, true);
+    window.addEventListener('keydown', onKey, true);
   }
 
   // Pixel-Accurate Color Picker with 9x9 Magnifying Glass Loupe (zero lingering RAM!)
@@ -808,7 +1013,29 @@
     if (!msg || !msg.type) return false;
 
     if (msg.type === 'SNAP_DETECT_SENSITIVE') {
-      sendResponse({ ok: true, rects: detectSensitiveRects() });
+      sendResponse({ ok: true, rects: detectSensitiveRects(msg.mode || 'fullpage') });
+      return false;
+    }
+
+    if (msg.type === 'SNAP_COLLECT_TEXT') {
+      sendResponse({ ok: true, blocks: collectTextLayer(msg.mode || 'fullpage') });
+      return false;
+    }
+
+    if (msg.type === 'SNAP_COLLECT_CHAT_TEXT') {
+      sendResponse({ ok: true, text: collectChatMarkdown() });
+      return false;
+    }
+
+    if (msg.type === 'SNAP_START_RULER') {
+      startLiveRulerOverlay();
+      sendResponse({ ok: true });
+      return false;
+    }
+
+    if (msg.type === 'SNAP_START_TABLE_CSV') {
+      startTableCsvPicker();
+      sendResponse({ ok: true });
       return false;
     }
 

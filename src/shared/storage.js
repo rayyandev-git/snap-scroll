@@ -26,7 +26,10 @@ const SnapStorage = (() => {
     filenameTemplate: '{title}_{date}_{time}',
     theme: 'light',         // 'light' | 'dark'
     pdfPageSize: 'auto',    // 'auto' | 'a4' | 'letter'
-    pdfFooter: true         // show Page X of Y footer on multi-page PDFs
+    pdfFooter: true,        // show Page X of Y footer on multi-page PDFs
+    readingTint: false,     // optional warm eye-comfort export tint (default OFF)
+    downloadSubfolder: '',  // optional subfolder inside Downloads/ (e.g. 'SnapScroll')
+    copyTextEnabled: true   // lightweight Option A text layer for Copy Text from Image
   };
 
   function openDB() {

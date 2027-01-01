@@ -408,6 +408,16 @@
     $('captureRegionBtn').addEventListener('click', triggerRegion);
     $('captureElementBtn').addEventListener('click', triggerElementPick);
     $('colorPickBtn').addEventListener('click', triggerColorPick);
+    $('liveRulerBtn').addEventListener('click', () => {
+      chrome.runtime.sendMessage({ type: 'SNAP_LIVE_RULER_START' }).then((r) => {
+        if (r?.ok) window.close(); else showToast(r?.error || 'Cannot run ruler here.');
+      }).catch(() => showToast('Cannot run ruler here.'));
+    });
+    $('tableCsvBtn').addEventListener('click', () => {
+      chrome.runtime.sendMessage({ type: 'SNAP_TABLE_CSV_START' }).then((r) => {
+        if (r?.ok) window.close(); else showToast(r?.error || 'Cannot export table here.');
+      }).catch(() => showToast('Cannot export table here.'));
+    });
     $('colorHistoryBtn').addEventListener('click', () => {
       switchView('colorHistoryView');
       renderColorHistory();

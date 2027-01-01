@@ -42,6 +42,28 @@
   let activeSticker = '✅';
   let snapGuide = { x: null, y: null };
   let activeHistoryTag = 'all';
+  let activeTextBlocks = [];
+  let activeChatText = '';
+
+  const TOOL_HINTS = {
+    select: 'Click shape to move, resize, or rotate',
+    pan: 'Pan canvas — drag to scroll',
+    crop: 'Drag rectangle to crop image',
+    arrow: 'Drag to draw arrow (styles in bar)',
+    rect: 'Drag to draw rectangle',
+    ellipse: 'Drag to draw ellipse',
+    pen: 'Freehand draw',
+    highlight: 'Drag to highlight area',
+    blur: 'Drag to blur (click box to Unblur)',
+    spotlight: 'Drag area to focus & dim rest',
+    text: 'Click canvas for inline text box',
+    step: 'Click to stamp 1, 2, 3 callouts',
+    sticker: 'Click to stamp emoji (keys 1–8)',
+    magnifier: 'Click to place 2× loupe lens',
+    measure: 'Drag between 2 points to measure px',
+    eyedropper: 'Click pixel to copy HEX color',
+    copytext: 'Drag over screenshot text to copy'
+  };
 
   const FRAME_GRADIENTS = {
     aurora: ['#4f46e5', '#9333ea', '#06b6d4'],
@@ -101,9 +123,13 @@
   }
 
   function safeDownload(url, filename) {
-    const safeName = String(filename || 'snapscroll.png')
+    let safeName = String(filename || 'snapscroll.png')
       .replace(/[<>:"/\\|?*\x00-\x1F]+/g, '-')
       .replace(/-+/g, '-');
+    if (settings && settings.downloadSubfolder && settings.downloadSubfolder.trim()) {
+      const sub = settings.downloadSubfolder.trim().replace(/[<>:"/\\|?*\x00-\x1F]+/g, '').replace(/\.\./g, '');
+      if (sub) safeName = `${sub}/${safeName}`;
+    }
 
     const fallbackAnchor = () => {
       try {
@@ -408,6 +434,14 @@
       ictx.textAlign = 'center';
       ictx.textBaseline = 'middle';
       ictx.fillText(wm, x + bw / 2, y + bh / 2 + 1);
+      ictx.restore();
+    }
+
+    // Optional Warm Reading / Eye-Comfort Tint (default OFF)
+    if (frameCfg.readingTint) {
+      ictx.save();
+      ictx.fillStyle = 'rgba(245, 208, 138, 0.14)';
+      ictx.fillRect(0, 0, inner.width, inner.height);
       ictx.restore();
     }
 
@@ -1314,6 +1348,14 @@
     $('captureTitleInput').value = currentTitle;
 
     const firstImg = await loadImage(session.tiles[0].dataUrl);
+    activeTextBlocks = Array.isArray(session.textBlocks) ? session.textBlocks : [];
+    activeChatText = session.chatText || '';
+    if ($('copyChatMdBtn')) $('copyChatMdBtn').style.display = activeChatText ? 'flex' : 'none';
+
+    let redactSX = 1;
+    let redactSY = 1;
+    let redactOffX = 0;
+    let redactOffY = 0;
 
     if (session.mode === 'element' && session.elementRect) {
       const r = session.elementRect;
@@ -1343,6 +1385,10 @@
         const destH = Math.round(sh * downscale);
         ctx.drawImage(img, sx, sy, sw, sh, 0, destY, outW, destH);
       }
+      redactSX = scaleX * downscale;
+      redactSY = scaleY * downscale;
+      redactOffX = r.x;
+      redactOffY = r.y;
       setCanvasImage(c);
       if (downscale < 1) showToast('Long chat auto-scaled for smooth editing');
     } else if (session.mode === 'region' && session.cropRect) {
@@ -1356,20 +1402,25 @@
       c.width = Math.max(1, sw);
       c.height = Math.max(1, sh);
       c.getContext('2d').drawImage(firstImg, sx, sy, sw, sh, 0, 0, sw, sh);
+      redactSX = dpr;
+      redactSY = dpr;
+      redactOffX = r.x;
+      redactOffY = r.y;
       setCanvasImage(c);
     } else if (session.mode === 'visible' || session.tiles.length === 1) {
+      redactSX = session.viewportWidth ? firstImg.width / session.viewportWidth : (session.dpr || 1);
+      redactSY = session.viewportHeight ? firstImg.height / session.viewportHeight : (session.dpr || 1);
       setCanvasImage(firstImg);
     } else {
       const scaleY = firstImg.height / (session.viewportHeight || firstImg.height);
       const rawW = firstImg.width;
       const baseH = Math.round((session.totalHeight || session.viewportHeight) * scaleY);
-      // Ensure canvas is tall enough for EVERY captured tile (prevents bottom truncation on 12+ scroll pages!)
       const maxTileBottom = session.tiles.reduce(
         (m, t) => Math.max(m, Math.round(t.y * scaleY) + firstImg.height),
         baseH
       );
       const rawH = Math.max(baseH, maxTileBottom);
-      const MAX_CANVAS_AREA = 26000000; // safe Chrome/GPU backing-store area limit
+      const MAX_CANVAS_AREA = 26000000;
       const hScale = rawH > MAX_CANVAS_HEIGHT ? MAX_CANVAS_HEIGHT / rawH : 1;
       const areaScale = rawW * rawH > MAX_CANVAS_AREA ? Math.sqrt(MAX_CANVAS_AREA / (rawW * rawH)) : 1;
       const downscale = Math.min(1, hScale, areaScale);
@@ -1390,27 +1441,45 @@
         const drawH = Math.round(img.height * downscale);
         ctx.drawImage(img, 0, 0, img.width, img.height, 0, destY, outW, drawH);
       }
+      redactSX = (firstImg.width / (session.viewportWidth || firstImg.width)) * downscale;
+      redactSY = scaleY * downscale;
       setCanvasImage(c);
       if (downscale < 1) showToast('Tall page auto-scaled so every section is preserved');
-      // Convert optional Auto-Blur detections into removable/unblurrable redact objects!
-      if (settings.autoBlur && Array.isArray(session.redactRects) && session.redactRects.length > 0) {
-        const sx = firstImg.width / (session.viewportWidth || firstImg.width);
-        const sy = scaleY * downscale;
-        const sxd = sx * downscale;
-        session.redactRects.forEach((r) => {
-          annotations.push({
-            id: `red_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-            type: 'redact',
-            x: (r.x + r.w / 2) * sxd,
-            y: (r.y + r.h / 2) * sy,
-            w: Math.max(24, r.w * sxd + 8),
-            h: Math.max(16, r.h * sy + 6),
-            opacity: 1,
-            rotation: 0
-          });
+    }
+
+    if (activeTextBlocks.length > 0) {
+      activeTextBlocks = activeTextBlocks.map((b) => ({
+        x: (b.x - redactOffX) * redactSX,
+        y: (b.y - redactOffY) * redactSY,
+        w: b.w * redactSX,
+        h: b.h * redactSY,
+        t: b.t
+      }));
+    }
+
+    if (settings.autoBlur && Array.isArray(session.redactRects) && session.redactRects.length > 0) {
+      let added = 0;
+      session.redactRects.forEach((r) => {
+        const cx = (r.x - redactOffX + r.w / 2) * redactSX;
+        const cy = (r.y - redactOffY + r.h / 2) * redactSY;
+        const rw = Math.max(24, r.w * redactSX + 8);
+        const rh = Math.max(16, r.h * redactSY + 6);
+        if (cx + rw / 2 < 0 || cy + rh / 2 < 0 || cx - rw / 2 > mainCanvas.width || cy - rh / 2 > mainCanvas.height) return;
+        annotations.push({
+          id: `red_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+          type: 'redact',
+          x: cx,
+          y: cy,
+          w: rw,
+          h: rh,
+          opacity: 1,
+          rotation: 0
         });
+        added++;
+      });
+      if (added > 0) {
         renderOverlay();
-        showToast(`Auto-blurred ${session.redactRects.length} sensitive item(s) — click any to Unblur`);
+        showToast(`Auto-blurred ${added} sensitive item${added === 1 ? '' : 's'} — click any to Unblur`);
       }
     }
 
@@ -1476,6 +1545,8 @@
       tool === 'pan' ? 'grab' :
       tool === 'select' ? 'default' :
       tool === 'text' ? 'text' : 'crosshair';
+    const hint = $('toolHintPill');
+    if (hint) hint.textContent = TOOL_HINTS[tool] || '';
     renderOverlay();
   }
 
@@ -1635,6 +1706,14 @@
     animateSwitch($('frameEnableSwitch'), frameCfg.enabled, true);
     animateSwitch($('frameHeaderSwitch'), frameCfg.header, true);
     animateSwitch($('frameShadowSwitch'), frameCfg.shadow, true);
+    if ($('frameTintSwitch')) {
+      animateSwitch($('frameTintSwitch'), Boolean(frameCfg.readingTint), true);
+      $('frameTintSwitch').addEventListener('click', () => {
+        frameCfg.readingTint = !frameCfg.readingTint;
+        animateSwitch($('frameTintSwitch'), frameCfg.readingTint);
+        showToast(frameCfg.readingTint ? 'Warm Reading Tint ON (applied on export)' : 'Warm Reading Tint OFF');
+      });
+    }
 
     $('frameEnableSwitch').addEventListener('click', () => {
       frameCfg.enabled = !frameCfg.enabled;
@@ -2064,7 +2143,7 @@
       }
 
       const effW = getEffectiveStrokeWidth();
-      if (activeTool === 'blur') {
+      if (activeTool === 'blur' || activeTool === 'copytext') {
         previewObj = { type: 'blurPreview', x: startPt.x, y: startPt.y, w, h };
       } else if (activeTool === 'pen' || activeTool === 'highlight') {
         penPoints.push(pt);
@@ -2134,6 +2213,27 @@
           cropRect = null;
           renderOverlay();
         }
+        return;
+      }
+
+      if (activeTool === 'copytext') {
+        previewObj = null;
+        const left = Math.min(startPt.x, startPt.x + w);
+        const top = Math.min(startPt.y, startPt.y + h);
+        const right = left + Math.abs(w);
+        const bottom = top + Math.abs(h);
+        const hits = activeTextBlocks.filter((b) =>
+          b.x + b.w >= left && b.x <= right && b.y + b.h >= top && b.y <= bottom
+        );
+        if (hits.length === 0) {
+          showToast(activeTextBlocks.length === 0 ? 'Capture a live page to copy text (zero-bloat layer)' : 'No text inside selected area', 'error');
+        } else {
+          hits.sort((a, b) => (Math.abs(a.y - b.y) > 12 ? a.y - b.y : a.x - b.x));
+          const extracted = hits.map((b) => b.t).join(' ');
+          navigator.clipboard?.writeText(extracted).catch(() => {});
+          showToast(`Copied ${extracted.length} chars!`);
+        }
+        renderOverlay();
         return;
       }
 
@@ -2270,6 +2370,18 @@
       return;
     }
 
+    // Copy clean Chat Text / Markdown (from Chat / Scroll Area capture)
+    if (type === 'copy-chat-md') {
+      if (!activeChatText) return showToast('No chat text available for this capture', 'error');
+      try {
+        await navigator.clipboard.writeText(activeChatText);
+        showToast(`Copied ${activeChatText.length} chars of chat text!`);
+      } catch {
+        showToast('Clipboard copy failed', 'error');
+      }
+      return;
+    }
+
     // Instagram Carousel Auto-Slicer (4:5 = 1080x1350, 1:1 = 1080x1080)
     if (type === 'carousel-4x5' || type === 'carousel-1x1') {
       const slideW = 1080;
@@ -2339,6 +2451,7 @@
     const count = selectedHistoryIds.size;
     bar.style.display = count > 0 ? 'flex' : 'none';
     $('bulkCount').textContent = `${count} selected`;
+    if ($('bulkDiffBtn')) $('bulkDiffBtn').style.display = count === 2 ? 'inline-flex' : 'none';
   }
 
   async function mergeSelectedHistory(direction = 'h') {
@@ -2812,6 +2925,7 @@
     $('setPdfSize').value = settings.pdfPageSize || 'auto';
     animateSwitch($('setPdfFooter'), settings.pdfFooter !== false, true);
     $('setTemplate').value = settings.filenameTemplate || '{title}_{date}_{time}';
+    if ($('setSubfolder')) $('setSubfolder').value = settings.downloadSubfolder || '';
     $('filenamePreview').textContent = SnapStorage.formatFilename($('setTemplate').value, 'my-page', settings.format === 'jpeg' ? 'jpg' : settings.format);
     $('setScrollDelay').value = settings.scrollDelay || 480;
     document.querySelectorAll('#speedPresets .fp-pill').forEach((p) => {
@@ -2857,6 +2971,9 @@
     });
     $('setPdfSize').addEventListener('change', (e) => sync({ pdfPageSize: e.target.value }));
     $('setTemplate').addEventListener('input', (e) => sync({ filenameTemplate: e.target.value }));
+    if ($('setSubfolder')) {
+      $('setSubfolder').addEventListener('input', (e) => sync({ downloadSubfolder: e.target.value }));
+    }
     $('setScrollDelay').addEventListener('change', (e) => sync({ scrollDelay: Math.max(250, Number(e.target.value) || 480) }));
     document.querySelectorAll('#speedPresets .fp-pill').forEach((btn) => {
       btn.addEventListener('click', async () => {
@@ -3147,6 +3264,11 @@
 
   function bindKeyboard() {
     window.addEventListener('keydown', (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        openCommandPalette();
+        return;
+      }
       if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.tagName === 'SELECT') return;
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !e.shiftKey) {
         e.preventDefault();
@@ -3179,7 +3301,7 @@
           showToast(`Sticker ${activeSticker} (${e.key})`);
         }
       } else if (currentView === 'editor') {
-        const map = { s: 'select', v: 'pan', c: 'crop', a: 'arrow', r: 'rect', o: 'ellipse', p: 'pen', h: 'highlight', b: 'blur', m: 'spotlight', t: 'text', n: 'step', e: 'sticker', l: 'magnifier', u: 'measure', i: 'eyedropper' };
+        const map = { s: 'select', v: 'pan', c: 'crop', a: 'arrow', r: 'rect', o: 'ellipse', p: 'pen', h: 'highlight', b: 'blur', m: 'spotlight', t: 'text', n: 'step', e: 'sticker', l: 'magnifier', u: 'measure', i: 'eyedropper', x: 'copytext' };
         const t = map[e.key.toLowerCase()];
         if (t) setTool(t);
       }
@@ -3506,6 +3628,151 @@
     });
   }
 
+  // =========================
+  // v1.3.0: Compact More Tools Menu, Command Palette (Ctrl+K) & JSON Backup
+  // =========================
+  function openCommandPalette() {
+    const modal = $('cmdModal');
+    const input = $('cmdInput');
+    modal.style.display = 'flex';
+    input.value = '';
+    renderCmdList('');
+    gsap.fromTo('.cmd-dialog', { y: -12, opacity: 0, scale: 0.97 }, { y: 0, opacity: 1, scale: 1, duration: 0.18, ease: 'power3.out' });
+    setTimeout(() => input.focus(), 10);
+  }
+
+  function closeCommandPalette() {
+    $('cmdModal').style.display = 'none';
+  }
+
+  const CMD_ACTIONS = [
+    { label: 'Tool: Copy Text from Image (Option A)', key: 'X', run: () => { switchView('editor'); setTool('copytext'); } },
+    { label: 'Tool: Select / Move / Rotate', key: 'S', run: () => { switchView('editor'); setTool('select'); } },
+    { label: 'Tool: Blur / Redact (Unblurrable)', key: 'B', run: () => { switchView('editor'); setTool('blur'); } },
+    { label: 'Tool: Magnifier Lens (2×)', key: 'L', run: () => { switchView('editor'); setTool('magnifier'); } },
+    { label: 'Tool: Pixel Ruler / Measure', key: 'U', run: () => { switchView('editor'); setTool('measure'); } },
+    { label: 'Tool: Color Eyedropper', key: 'I', run: () => { switchView('editor'); setTool('eyedropper'); } },
+    { label: 'Tool: Spotlight Focus', key: 'M', run: () => { switchView('editor'); setTool('spotlight'); } },
+    { label: 'Tool: Step Callouts (1, 2, 3)', key: 'N', run: () => { switchView('editor'); setTool('step'); } },
+    { label: 'Tool: Inline Text Box', key: 'T', run: () => { switchView('editor'); setTool('text'); } },
+    { label: 'Action: Add Logo / Image Overlay', key: '', run: () => { switchView('editor'); $('overlayImgInput').click(); } },
+    { label: 'Action: Toggle Browser Mockup Frame', key: '', run: () => { switchView('editor'); $('frameToggleBtn').click(); } },
+    { label: 'Action: Pin in Floating Window', key: '', run: () => { $('pinBtn').click(); } },
+    { label: 'Export: PNG', key: '', run: () => exportAs('png') },
+    { label: 'Export: PDF (A4 Multi-page)', key: '', run: () => exportAs('pdf-a4') },
+    { label: 'Export: Instagram Carousel (4:5)', key: '', run: () => exportAs('carousel-4x5') },
+    { label: 'Export: Copy Base64 Data URL', key: '', run: () => exportAs('copy-base64') },
+    { label: 'Go to: History Gallery', key: '', run: () => switchView('history') },
+    { label: 'Go to: Image Compressor', key: '', run: () => switchView('compress') },
+    { label: 'Go to: Storage & Live Monitor', key: '', run: () => switchView('storage') },
+    { label: 'Go to: Settings', key: '', run: () => switchView('settings') }
+  ];
+
+  function renderCmdList(query) {
+    const list = $('cmdList');
+    const q = query.trim().toLowerCase();
+    const matches = q ? CMD_ACTIONS.filter((a) => a.label.toLowerCase().includes(q)) : CMD_ACTIONS;
+    list.innerHTML = '';
+    if (matches.length === 0) {
+      list.innerHTML = '<div style="padding:14px;color:var(--text-dim);font-size:12.5px;text-align:center">No matching commands</div>';
+      return;
+    }
+    matches.forEach((a, idx) => {
+      const btn = document.createElement('button');
+      btn.className = `cmd-item${idx === 0 ? ' active' : ''}`;
+      btn.innerHTML = `<span>${a.label}</span>${a.key ? `<kbd>${a.key}</kbd>` : ''}`;
+      btn.addEventListener('click', () => {
+        closeCommandPalette();
+        a.run();
+      });
+      list.appendChild(btn);
+    });
+  }
+
+  function bindV130Features() {
+    // Compact More Tools popover inside short left dock
+    const moreBtn = $('moreToolsBtn');
+    const moreMenu = $('moreToolsMenu');
+    if (moreBtn && moreMenu) {
+      moreBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const r = moreBtn.getBoundingClientRect();
+        const show = moreMenu.style.display === 'none';
+        moreMenu.style.display = show ? 'flex' : 'none';
+        if (show) {
+          moreMenu.style.left = `${r.right + 12}px`;
+          moreMenu.style.bottom = `${Math.max(18, window.innerHeight - r.bottom)}px`;
+          moreMenu.style.top = 'auto';
+          gsap.fromTo(moreMenu, { x: -8, opacity: 0, scale: 0.96 }, { x: 0, opacity: 1, scale: 1, duration: 0.18, ease: 'back.out(1.7)' });
+        }
+      });
+      document.querySelectorAll('#moreToolsMenu [data-more-tool]').forEach((b) => {
+        b.addEventListener('click', (e) => {
+          e.stopPropagation();
+          moreMenu.style.display = 'none';
+          setTool(b.dataset.moreTool);
+          showToast(TOOL_HINTS[b.dataset.moreTool] || 'Tool active');
+        });
+      });
+      document.addEventListener('click', () => {
+        moreMenu.style.display = 'none';
+      });
+    }
+
+    // Command Palette (Ctrl+K)
+    if ($('cmdPaletteBtn')) $('cmdPaletteBtn').addEventListener('click', openCommandPalette);
+    if ($('cmdInput')) {
+      $('cmdInput').addEventListener('input', (e) => renderCmdList(e.target.value));
+      $('cmdInput').addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') closeCommandPalette();
+        else if (e.key === 'Enter') {
+          const first = $('cmdList').querySelector('.cmd-item');
+          if (first) first.click();
+        }
+      });
+    }
+    if ($('cmdModal')) {
+      $('cmdModal').addEventListener('click', (e) => {
+        if (e.target === $('cmdModal')) closeCommandPalette();
+      });
+    }
+
+    // Export / Import Settings & Color Palette Backup (JSON)
+    if ($('exportBackupBtn')) {
+      $('exportBackupBtn').addEventListener('click', async () => {
+        const curSettings = await SnapStorage.getSettings();
+        const colorHistory = await SnapStorage.getColorHistory();
+        const payload = JSON.stringify({ app: 'SnapScroll', version: chrome.runtime.getManifest().version, exportedAt: new Date().toISOString(), settings: curSettings, colorHistory }, null, 2);
+        const blob = new Blob([payload], { type: 'application/json' });
+        const url = URL.createObjectURL(blob);
+        safeDownload(url, `snapscroll-backup-${Date.now()}.json`);
+        setTimeout(() => URL.revokeObjectURL(url), 4000);
+      });
+    }
+    if ($('importBackupBtn') && $('importBackupInput')) {
+      $('importBackupBtn').addEventListener('click', () => $('importBackupInput').click());
+      $('importBackupInput').addEventListener('change', async (e) => {
+        const file = e.target.files?.[0];
+        e.target.value = '';
+        if (!file) return;
+        try {
+          const parsed = JSON.parse(await file.text());
+          if (parsed.settings && typeof parsed.settings === 'object') {
+            settings = await SnapStorage.saveSettings(parsed.settings);
+            setTheme(settings.theme);
+            populateSettings();
+          }
+          if (Array.isArray(parsed.colorHistory)) {
+            await chrome.storage.local.set({ colorHistory: parsed.colorHistory.slice(0, 50) });
+          }
+          showToast('Backup restored successfully!');
+        } catch {
+          showToast('Invalid backup JSON file', 'error');
+        }
+      });
+    }
+  }
+
   async function init() {
     settings = await SnapStorage.getSettings();
     SnapStorage.pruneOldTempSessions().catch(() => {});
@@ -3608,6 +3875,45 @@
     });
     $('bulkMergeHBtn').addEventListener('click', () => mergeSelectedHistory('h'));
     $('bulkMergeVBtn').addEventListener('click', () => mergeSelectedHistory('v'));
+    if ($('bulkDiffBtn')) {
+      $('bulkDiffBtn').addEventListener('click', async () => {
+        const ids = Array.from(selectedHistoryIds);
+        if (ids.length !== 2) return showToast('Select exactly 2 captures to diff', 'error');
+        const [r1, r2] = await Promise.all([SnapStorage.getCapture(ids[0]), SnapStorage.getCapture(ids[1])]);
+        if (!r1?.dataUrl || !r2?.dataUrl) return;
+        const [im1, im2] = await Promise.all([loadImage(r1.dataUrl), loadImage(r2.dataUrl)]);
+        const dw = Math.min(1280, Math.max(im1.width, im2.width));
+        const scale = dw / Math.max(im1.width, im2.width);
+        const dh = Math.round(Math.max(im1.height, im2.height) * scale);
+        const c1 = document.createElement('canvas'); c1.width = dw; c1.height = dh;
+        const c2 = document.createElement('canvas'); c2.width = dw; c2.height = dh;
+        c1.getContext('2d').drawImage(im1, 0, 0, Math.round(im1.width * scale), Math.round(im1.height * scale));
+        c2.getContext('2d').drawImage(im2, 0, 0, Math.round(im2.width * scale), Math.round(im2.height * scale));
+        const d1 = c1.getContext('2d').getImageData(0, 0, dw, dh);
+        const d2 = c2.getContext('2d').getImageData(0, 0, dw, dh);
+        const diffCanvas = $('diffCanvas');
+        diffCanvas.width = dw; diffCanvas.height = dh;
+        const out = diffCanvas.getContext('2d').createImageData(dw, dh);
+        let changed = 0;
+        for (let i = 0; i < d1.data.length; i += 4) {
+          const delta = Math.abs(d1.data[i] - d2.data[i]) + Math.abs(d1.data[i + 1] - d2.data[i + 1]) + Math.abs(d1.data[i + 2] - d2.data[i + 2]);
+          if (delta > 36) {
+            out.data[i] = 236; out.data[i + 1] = 72; out.data[i + 2] = 153; out.data[i + 3] = 255;
+            changed++;
+          } else {
+            const g = Math.round((d1.data[i] + d1.data[i + 1] + d1.data[i + 2]) / 3 * 0.45 + 140 * 0.55);
+            out.data[i] = g; out.data[i + 1] = g; out.data[i + 2] = g; out.data[i + 3] = 255;
+          }
+        }
+        diffCanvas.getContext('2d').putImageData(out, 0, 0);
+        const pct = ((changed / (dw * dh)) * 100).toFixed(2);
+        $('diffStats').textContent = `${pct}% pixels changed (magenta highlights differences)`;
+        $('diffModal').style.display = 'flex';
+        gsap.fromTo('#diffModal .compare-dialog', { scale: 0.94, opacity: 0 }, { scale: 1, opacity: 1, duration: 0.22, ease: 'back.out(1.6)' });
+      });
+    }
+    if ($('diffCloseBtn')) $('diffCloseBtn').addEventListener('click', () => ($('diffModal').style.display = 'none'));
+    if ($('diffModal')) $('diffModal').addEventListener('click', (e) => { if (e.target === $('diffModal')) $('diffModal').style.display = 'none'; });
     $('bulkPdfBtn').addEventListener('click', exportCombinedPdf);
     $('bulkClearBtn').addEventListener('click', () => {
       selectedHistoryIds.clear();
@@ -3720,6 +4026,7 @@
     bindDetailEvents();
     bindStorageEvents();
     bindSettingsEvents();
+    bindV130Features();
     bindKeyboard();
 
     // Auto-adjust canvas fit smoothly when switching between 16" laptop and 24" monitor
