@@ -2808,6 +2808,63 @@
     if (scBtn) {
       scBtn.addEventListener('click', () => chrome.tabs.create({ url: 'chrome://extensions/shortcuts' }));
     }
+
+    // Manual GitHub Release Update Check (runs ONLY when user clicks — zero background tracking!)
+    const curVer = chrome.runtime.getManifest().version || '1.0.0';
+    if ($('installedVersion')) $('installedVersion').textContent = `v${curVer}`;
+
+    const isNewerVersion = (latest, current) => {
+      const a = String(latest).replace(/^v/i, '').split('.').map(Number);
+      const b = String(current).replace(/^v/i, '').split('.').map(Number);
+      for (let i = 0; i < 3; i++) {
+        if ((a[i] || 0) > (b[i] || 0)) return true;
+        if ((a[i] || 0) < (b[i] || 0)) return false;
+      }
+      return false;
+    };
+
+    const updBtn = $('checkUpdateBtn');
+    if (updBtn) {
+      updBtn.addEventListener('click', async () => {
+        const statusEl = $('updateStatusText');
+        const linkEl = $('downloadUpdateLink');
+        updBtn.disabled = true;
+        updBtn.textContent = 'Checking...';
+        statusEl.textContent = 'Checking GitHub Releases...';
+        linkEl.style.display = 'none';
+        try {
+          const resp = await fetch('https://api.github.com/repos/rayyandev-git/snap-scroll/releases/latest', {
+            cache: 'no-store'
+          });
+          if (resp.status === 404) {
+            statusEl.textContent = `You're on v${curVer} (no release tag published yet).`;
+            linkEl.href = 'https://github.com/rayyandev-git/snap-scroll';
+            linkEl.textContent = 'Open GitHub Repo →';
+            linkEl.style.display = 'inline-flex';
+            return;
+          }
+          if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+          const data = await resp.json();
+          const latest = data.tag_name || data.name || curVer;
+          if (isNewerVersion(latest, curVer)) {
+            statusEl.textContent = `Update ${latest} available! Download & reload in Chrome.`;
+            linkEl.href = data.html_url || 'https://github.com/rayyandev-git/snap-scroll/releases/latest';
+            linkEl.textContent = `Download ${latest} →`;
+            linkEl.style.display = 'inline-flex';
+            showToast(`Update ${latest} available!`);
+          } else {
+            statusEl.textContent = `You are up to date (v${curVer}).`;
+            showToast('Already on the latest version!');
+          }
+        } catch {
+          statusEl.textContent = 'Could not check right now (offline or rate-limited).';
+          showToast('Update check failed', 'error');
+        } finally {
+          updBtn.disabled = false;
+          updBtn.textContent = 'Check for Updates';
+        }
+      });
+    }
   }
 
   function bindKeyboard() {
