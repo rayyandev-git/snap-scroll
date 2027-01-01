@@ -205,7 +205,7 @@
     document.querySelectorAll('.nav-tab').forEach((tab) => {
       tab.classList.toggle('active', tab.dataset.view === (view === 'detail' ? 'history' : view));
     });
-    ['editor', 'history', 'detail', 'compress', 'storage', 'settings'].forEach((name) => {
+    ['editor', 'history', 'detail', 'compress', 'focus', 'storage', 'settings'].forEach((name) => {
       const el = $(`view-${name}`);
       if (!el) return;
       if (name === view) {
@@ -220,6 +220,12 @@
 
     if (view === 'history') renderHistory($('historySearch')?.value || '');
     if (view === 'compress') renderCompressList();
+    if (view === 'focus') {
+      refreshFocusDashboard();
+      startFocusPolling();
+    } else {
+      stopFocusPolling();
+    }
     if (view === 'storage') {
       refreshStorageDashboard();
       startStoragePolling();
@@ -3773,6 +3779,188 @@
     }
   }
 
+  // =========================
+  // v1.4.0: Opal / RescueTime Calm Focus Dashboard Logic
+  // =========================
+  const FOCUS_RING_CIRC = 2 * Math.PI * 46; // 289.03
+  let focusPollTimer = null;
+
+  async function refreshFocusDashboard() {
+    if (typeof SnapFocus === 'undefined') return;
+    const [cfg, day] = await Promise.all([SnapFocus.getConfig(), SnapFocus.getDayData()]);
+    const { score, grade, cls } = SnapFocus.computeScore(day);
+
+    // Hero Score Ring (GSAP animated)
+    const ring = $('focusRingFg');
+    if (ring) {
+      ring.setAttribute('class', `fr-fg ${cls}`);
+      const offset = FOCUS_RING_CIRC * (1 - score / 100);
+      gsap.to(ring, { strokeDashoffset: offset, duration: 0.45, ease: 'power2.out' });
+    }
+    if ($('focusScoreVal')) $('focusScoreVal').textContent = String(score);
+    if ($('focusGradeVal')) $('focusGradeVal').textContent = grade;
+
+    // Distribution Bar
+    const p = day.productiveSec || 0;
+    const n = day.neutralSec || 0;
+    const d = day.distractionSec || 0;
+    const tot = Math.max(1, p + n + d);
+    gsap.to($('fdProd'), { width: `${(p / tot) * 100}%`, duration: 0.4, ease: 'power2.out' });
+    gsap.to($('fdNeut'), { width: `${(n / tot) * 100}%`, duration: 0.4, ease: 'power2.out' });
+    gsap.to($('fdDist'), { width: `${(d / tot) * 100}%`, duration: 0.4, ease: 'power2.out' });
+    $('flProd').textContent = SnapFocus.formatDuration(p);
+    $('flNeut').textContent = SnapFocus.formatDuration(n);
+    $('flDist').textContent = SnapFocus.formatDuration(d);
+
+    // Toggle & Scope State
+    $('focusToggleBtn').textContent = cfg.enabled ? 'Tracking ON' : 'Paused';
+    $('focusToggleBtn').className = cfg.enabled ? 'btn primary sm' : 'btn ghost sm';
+    document.querySelectorAll('#focusScopeSeg .scope-btn').forEach((b) => {
+      b.classList.toggle('active', b.dataset.scope === cfg.scope);
+    });
+
+    // KPI Cards
+    const reels = day.reelsCount || 0;
+    const shorts = day.shortsCount || 0;
+    $('fReelsTotal').textContent = String(reels + shorts);
+    $('fReelsBreak').textContent = `${reels} IG/TikTok • ${shorts} YT Shorts`;
+    $('fChatTime').textContent = SnapFocus.formatDuration(day.chatSec || 0);
+    $('fTabsRatio').textContent = `${day.activeTabs || 0} / ${day.inactiveTabs || 0}`;
+    $('fSwitchesNote').textContent = `${day.switches || 0} domain switches today`;
+    const ytLogs = day.youtubeLogs || [];
+    $('fYtCount').textContent = String(ytLogs.length);
+    const ytLong = ytLogs.filter((y) => y.kind === 'long').length;
+    const ytShort = ytLogs.length - ytLong;
+    $('fYtBreak').textContent = `${ytLong} long • ${ytShort} short`;
+
+    // YouTube Watch Log (1-click category override!)
+    const ytEl = $('focusYtList');
+    ytEl.innerHTML = '';
+    if (ytLogs.length === 0) {
+      ytEl.innerHTML = '<div class="fl-empty">No YouTube videos tracked yet today.</div>';
+    } else {
+      ytLogs.slice(0, 15).forEach((y) => {
+        const pct = y.durationSec > 0 ? Math.min(100, Math.round(((y.watchedSec || 0) / y.durationSec) * 100)) : 0;
+        const row = document.createElement('div');
+        row.className = 'fl-row';
+        row.innerHTML = `
+          <div class="fl-main">
+            <strong title="${y.title || ''}">${y.title || 'YouTube Video'}</strong>
+            <small>${y.kind === 'short' ? 'Short' : 'Long'} • ${SnapFocus.formatDuration(y.watchedSec)}${y.durationSec ? ` / ${SnapFocus.formatDuration(y.durationSec)} (${pct}%)` : ''}</small>
+            ${y.durationSec > 0 ? `<div class="fl-progress"><i style="width:${pct}%"></i></div>` : ''}
+          </div>
+          <button class="cat-pill ${y.category || 'neutral'}" title="Click to change category">${y.category || 'neutral'}</button>
+        `;
+        row.querySelector('.cat-pill').addEventListener('click', async () => {
+          const order = ['productive', 'neutral', 'distraction'];
+          const next = order[(order.indexOf(y.category || 'neutral') + 1) % order.length];
+          const curDay = await SnapFocus.getDayData();
+          const target = (curDay.youtubeLogs || []).find((x) => x.id === y.id);
+          if (target) {
+            target.category = next;
+            await SnapFocus.saveDayData(curDay);
+            refreshFocusDashboard();
+            showToast(`Marked as ${next}`);
+          }
+        });
+        ytEl.appendChild(row);
+      });
+    }
+
+    // Boredom & Switch Flow
+    const transEl = $('focusTransList');
+    const trans = day.transitions || [];
+    transEl.innerHTML = '';
+    if (trans.length === 0) {
+      transEl.innerHTML = '<div class="fl-empty">No distraction switches yet — nice focus!</div>';
+    } else {
+      trans.slice(0, 8).forEach((t) => {
+        const row = document.createElement('div');
+        row.className = 'fl-row';
+        row.innerHTML = `
+          <div class="fl-main">
+            <strong>${t.fromTitle || t.fromDomain} → ${t.toDomain}</strong>
+            <small>Left after ${SnapFocus.formatDuration(t.watchedSec)} • ${SnapStorage.formatTimeAgo(t.ts)}</small>
+          </div>
+        `;
+        transEl.appendChild(row);
+      });
+    }
+
+    // Top Sites Today
+    const domEl = $('focusDomainList');
+    const domEntries = Object.entries(day.domains || {}).sort((a, b) => (b[1].sec || 0) - (a[1].sec || 0)).slice(0, 8);
+    domEl.innerHTML = '';
+    if (domEntries.length === 0) {
+      domEl.innerHTML = '<div class="fl-empty">Browse a few sites to see today\'s breakdown.</div>';
+    } else {
+      const maxSec = domEntries[0][1].sec || 1;
+      domEntries.forEach(([host, info]) => {
+        const pct = Math.max(4, Math.round(((info.sec || 0) / maxSec) * 100));
+        const row = document.createElement('div');
+        row.className = 'fl-row';
+        row.innerHTML = `
+          <div class="fl-main">
+            <strong>${host}</strong>
+            <small>${SnapFocus.formatDuration(info.sec || 0)}</small>
+            <div class="fl-progress"><i style="width:${pct}%"></i></div>
+          </div>
+          <span class="cat-pill ${info.category || 'neutral'}">${info.category || 'neutral'}</span>
+        `;
+        domEl.appendChild(row);
+      });
+    }
+  }
+
+  function startFocusPolling() {
+    stopFocusPolling();
+    focusPollTimer = setInterval(() => {
+      if (currentView === 'focus') refreshFocusDashboard();
+    }, 5000);
+  }
+
+  function stopFocusPolling() {
+    if (focusPollTimer) {
+      clearInterval(focusPollTimer);
+      focusPollTimer = null;
+    }
+  }
+
+  function bindFocusEvents() {
+    if (!$('focusToggleBtn')) return;
+    $('focusToggleBtn').addEventListener('click', async () => {
+      const cfg = await SnapFocus.getConfig();
+      await SnapFocus.saveConfig({ enabled: !cfg.enabled });
+      refreshFocusDashboard();
+      showToast(!cfg.enabled ? 'Focus tracking resumed' : 'Focus tracking paused');
+    });
+    document.querySelectorAll('#focusScopeSeg .scope-btn').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const scope = btn.dataset.scope;
+        let targetWindowId = null;
+        if (scope === 'window') {
+          try {
+            const win = await chrome.windows.getCurrent();
+            targetWindowId = win.id;
+          } catch {}
+        }
+        await SnapFocus.saveConfig({ scope, targetWindowId });
+        refreshFocusDashboard();
+        showToast(scope === 'window' ? 'Tracking this window only' : 'Tracking entire browser');
+      });
+    });
+    $('focusRefreshBtn').addEventListener('click', () => {
+      refreshFocusDashboard();
+      showToast('Focus stats refreshed');
+    });
+    $('focusResetBtn').addEventListener('click', async () => {
+      if (!confirm("Reset today's local Focus stats?")) return;
+      await SnapFocus.clearToday();
+      refreshFocusDashboard();
+      showToast("Today's focus stats reset");
+    });
+  }
+
   async function init() {
     settings = await SnapStorage.getSettings();
     SnapStorage.pruneOldTempSessions().catch(() => {});
@@ -4024,6 +4212,7 @@
     bindCanvasEvents();
     bindCompressEvents();
     bindDetailEvents();
+    bindFocusEvents();
     bindStorageEvents();
     bindSettingsEvents();
     bindV130Features();
@@ -4042,7 +4231,7 @@
     const sessionId = params.get('session');
     const viewParam = params.get('view');
 
-    if (viewParam === 'history' || viewParam === 'compress' || viewParam === 'storage' || viewParam === 'settings') {
+    if (viewParam === 'history' || viewParam === 'compress' || viewParam === 'focus' || viewParam === 'storage' || viewParam === 'settings') {
       $('stitchLoader').style.display = 'none';
       $('emptyState').style.display = 'block';
       switchView(viewParam);

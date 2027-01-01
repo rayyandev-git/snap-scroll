@@ -19,6 +19,7 @@
           <button class="nav-tab active" data-view="editor">Editor</button>
           <button class="nav-tab" data-view="history">History</button>
           <button class="nav-tab" data-view="compress">Compress</button>
+          <button class="nav-tab" data-view="focus">Focus</button>
           <button class="nav-tab" data-view="storage">Storage</button>
           <button class="nav-tab" data-view="settings">Settings</button>
         </nav>
@@ -554,6 +555,95 @@
       </div>
     </main>
 
+    <!-- FOCUS / PRODUCTIVITY DASHBOARD (Opal / RescueTime Calm Minimalist UI) -->
+    <main class="view page-view" id="view-focus" style="display:none">
+      <div class="page-inner wide">
+        <div class="focus-hero">
+          <div class="fh-left">
+            <div class="focus-ring-box">
+              <svg class="focus-ring" viewBox="0 0 110 110">
+                <circle class="fr-bg" cx="55" cy="55" r="46" />
+                <circle class="fr-fg" id="focusRingFg" cx="55" cy="55" r="46" />
+              </svg>
+              <div class="focus-ring-center">
+                <strong id="focusScoreVal">100</strong>
+                <span id="focusGradeVal">Ready</span>
+              </div>
+            </div>
+            <div class="fh-copy">
+              <h1>Daily Focus Score</h1>
+              <p id="focusSubText">100% local on-device tracking — zero data leaves your browser.</p>
+              <div class="focus-dist-bar">
+                <div class="fd-seg prod" id="fdProd"></div>
+                <div class="fd-seg neut" id="fdNeut"></div>
+                <div class="fd-seg dist" id="fdDist"></div>
+              </div>
+              <div class="focus-dist-legend">
+                <span><i class="lg-dot prod"></i>Productive <strong id="flProd">0s</strong></span>
+                <span><i class="lg-dot neut"></i>Neutral <strong id="flNeut">0s</strong></span>
+                <span><i class="lg-dot dist"></i>Distracted <strong id="flDist">0s</strong></span>
+              </div>
+            </div>
+          </div>
+
+          <div class="fh-controls">
+            <div class="scope-seg" id="focusScopeSeg">
+              <button class="scope-btn active" data-scope="browser">Entire Browser</button>
+              <button class="scope-btn" data-scope="window">This Window</button>
+            </div>
+            <div class="fh-btn-row">
+              <button class="btn primary sm" id="focusToggleBtn">Tracking ON</button>
+              <button class="btn ghost sm" id="focusRefreshBtn">↻</button>
+              <button class="btn danger-ghost sm" id="focusResetBtn">Reset Today</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Calm KPI Row -->
+        <div class="st-kpi-grid">
+          <div class="st-kpi-card">
+            <span class="st-kpi-lbl">Reels &amp; Shorts Scrolled</span>
+            <strong class="st-kpi-val" id="fReelsTotal">0</strong>
+            <small id="fReelsBreak">0 IG/TikTok • 0 YT Shorts</small>
+          </div>
+          <div class="st-kpi-card">
+            <span class="st-kpi-lbl">Chatting Time</span>
+            <strong class="st-kpi-val" id="fChatTime">0s</strong>
+            <small>WhatsApp, IG DMs, Discord (no text read)</small>
+          </div>
+          <div class="st-kpi-card">
+            <span class="st-kpi-lbl">Active / Inactive Tabs</span>
+            <strong class="st-kpi-val" id="fTabsRatio">0 / 0</strong>
+            <small id="fSwitchesNote">0 domain switches today</small>
+          </div>
+          <div class="st-kpi-card">
+            <span class="st-kpi-lbl">YouTube Videos Watched</span>
+            <strong class="st-kpi-val" id="fYtCount">0</strong>
+            <small id="fYtBreak">Long &amp; Shorts tracked</small>
+          </div>
+        </div>
+
+        <!-- 2-Column Calm Bento Grid -->
+        <div class="st-split-grid">
+          <section class="st-panel">
+            <h3>YouTube Watch Log (Click pill to re-tag)</h3>
+            <div class="focus-list" id="focusYtList"></div>
+          </section>
+
+          <div class="focus-right-stack">
+            <section class="st-panel">
+              <h3>Boredom &amp; Switch Flow</h3>
+              <div class="focus-list" id="focusTransList"></div>
+            </section>
+            <section class="st-panel">
+              <h3>Top Sites Today</h3>
+              <div class="focus-list" id="focusDomainList"></div>
+            </section>
+          </div>
+        </div>
+      </div>
+    </main>
+
     <!-- DEDICATED STORAGE & LIVE EXTENSION RESOURCE MONITOR VIEW -->
     <main class="view page-view" id="view-storage" style="display:none">
       <div class="page-inner wide">
@@ -1008,6 +1098,7 @@
 
   <script src="../../lib/gsap.min.js"></script>
   <script src="../shared/storage.js"></script>
+  <script src="../shared/focus-store.js"></script>
   <script src="../shared/pdf.js"></script>
   <script src="editor.js"></script>
 </body>

@@ -4,7 +4,7 @@
  * Only interacts with the active tab when explicitly triggered by the user.
  */
 
-importScripts('../shared/storage.js');
+importScripts('../shared/storage.js', '../shared/focus-store.js');
 
 const state = {
   capturing: false,
@@ -547,4 +547,168 @@ chrome.commands.onCommand.addListener((command) => {
   } else if (command === 'capture-region') {
     startRegionSelect().catch(() => {});
   }
+});
+
+// =========================
+// Local Focus & Productivity Tracker Engine (100% On-Device)
+// =========================
+const focusRuntime = {
+  lastHost: '',
+  lastTitle: '',
+  lastCategory: 'neutral',
+  lastTickTs: Date.now(),
+  curSessionSec: 0,
+  isIdle: false
+};
+
+chrome.idle.setDetectionInterval(60);
+chrome.idle.onStateChanged.addListener((newState) => {
+  focusRuntime.isIdle = newState !== 'active';
+  focusRuntime.lastTickTs = Date.now();
+});
+
+async function recordFocusTick() {
+  if (focusRuntime.isIdle) {
+    focusRuntime.lastTickTs = Date.now();
+    return;
+  }
+  const cfg = await SnapFocus.getConfig();
+  if (!cfg.enabled) {
+    focusRuntime.lastTickTs = Date.now();
+    return;
+  }
+
+  const now = Date.now();
+  const deltaSec = Math.min(30, Math.max(1, Math.round((now - focusRuntime.lastTickTs) / 1000)));
+  focusRuntime.lastTickTs = now;
+
+  const queryOpts = cfg.scope === 'window' && cfg.targetWindowId
+    ? { active: true, windowId: cfg.targetWindowId }
+    : { active: true, lastFocusedWindow: true };
+
+  const [activeTab] = await chrome.tabs.query(queryOpts).catch(() => []);
+  const allTabs = await chrome.tabs.query(
+    cfg.scope === 'window' && cfg.targetWindowId ? { windowId: cfg.targetWindowId } : {}
+  ).catch(() => []);
+
+  const day = await SnapFocus.getDayData();
+  day.activeTabs = allTabs.filter((t) => t.active).length;
+  day.inactiveTabs = Math.max(0, allTabs.length - day.activeTabs);
+
+  if (!activeTab || !activeTab.url) {
+    await SnapFocus.saveDayData(day);
+    return;
+  }
+
+  const host = SnapFocus.cleanHost(activeTab.url);
+  if (!host) {
+    await SnapFocus.saveDayData(day);
+    return;
+  }
+
+  let path = '';
+  try { path = new URL(activeTab.url).pathname; } catch {}
+
+  let cat = SnapFocus.classifyDomain(host, path);
+  if (host.includes('youtube.com') && path === '/watch') {
+    cat = SnapFocus.classifyYouTubeTitle(activeTab.title || '', 'long');
+  }
+
+  // Detect Boredom / Distraction Switch Transition
+  if (focusRuntime.lastHost && focusRuntime.lastHost !== host) {
+    day.switches = (day.switches || 0) + 1;
+    if (
+      focusRuntime.curSessionSec >= 20 &&
+      focusRuntime.lastCategory !== 'distraction' &&
+      cat === 'distraction'
+    ) {
+      day.transitions = day.transitions || [];
+      day.transitions.unshift({
+        fromDomain: focusRuntime.lastHost,
+        fromTitle: (focusRuntime.lastTitle || focusRuntime.lastHost).slice(0, 64),
+        watchedSec: focusRuntime.curSessionSec,
+        toDomain: host,
+        ts: now
+      });
+      day.transitions = day.transitions.slice(0, 25);
+    }
+    focusRuntime.curSessionSec = 0;
+  }
+
+  focusRuntime.lastHost = host;
+  focusRuntime.lastTitle = activeTab.title || host;
+  focusRuntime.lastCategory = cat;
+  focusRuntime.curSessionSec += deltaSec;
+
+  if (cat === 'productive') day.productiveSec = (day.productiveSec || 0) + deltaSec;
+  else if (cat === 'distraction') day.distractionSec = (day.distractionSec || 0) + deltaSec;
+  else day.neutralSec = (day.neutralSec || 0) + deltaSec;
+
+  if (SnapFocus.isChatHost(host, path)) {
+    day.chatSec = (day.chatSec || 0) + deltaSec;
+  }
+
+  day.domains = day.domains || {};
+  const existing = day.domains[host] || { sec: 0, category: cat, title: host };
+  existing.sec += deltaSec;
+  existing.category = cat;
+  day.domains[host] = existing;
+
+  await SnapFocus.saveDayData(day);
+}
+
+// Run lightweight alarm every 15s (battery & low-end friendly)
+chrome.alarms.create('snapFocusTick', { periodInMinutes: 0.25 });
+chrome.alarms.onAlarm.addListener((alarm) => {
+  if (alarm.name === 'snapFocusTick') {
+    recordFocusTick().catch(() => {});
+  }
+});
+
+// Listen for instant YouTube / Reels events from focus-monitor.js
+chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+  if (!msg?.type || !msg.type.startsWith('FOCUS_')) return false;
+
+  (async () => {
+    const cfg = await SnapFocus.getConfig();
+    if (!cfg.enabled) return;
+    const day = await SnapFocus.getDayData();
+
+    if (msg.type === 'FOCUS_REEL_SCROLLED') {
+      day.reelsCount = (day.reelsCount || 0) + 1;
+      await SnapFocus.saveDayData(day);
+    } else if (msg.type === 'FOCUS_SHORT_SCROLLED') {
+      day.shortsCount = (day.shortsCount || 0) + 1;
+      await SnapFocus.saveDayData(day);
+    } else if (msg.type === 'FOCUS_YT_TICK') {
+      day.youtubeLogs = day.youtubeLogs || [];
+      let item = day.youtubeLogs.find((y) => y.id === msg.id);
+      if (!item) {
+        item = {
+          id: msg.id,
+          title: msg.title || 'YouTube Video',
+          kind: msg.kind || 'long',
+          watchedSec: 0,
+          durationSec: msg.durationSec || 0,
+          category: SnapFocus.classifyYouTubeTitle(msg.title || '', msg.kind || 'long'),
+          ts: Date.now()
+        };
+        day.youtubeLogs.unshift(item);
+        day.youtubeLogs = day.youtubeLogs.slice(0, 40);
+      }
+      item.watchedSec = Math.min(item.durationSec || 99999, (item.watchedSec || 0) + (msg.watchedDelta || 5));
+      if (msg.durationSec > 0) item.durationSec = msg.durationSec;
+      if (msg.title) item.title = msg.title;
+      item.ts = Date.now();
+      await SnapFocus.saveDayData(day);
+    }
+  })().catch(() => {});
+
+  sendResponse({ ok: true });
+  return false;
+});
+
+// Trigger quick tick when switching tabs
+chrome.tabs.onActivated.addListener(() => {
+  recordFocusTick().catch(() => {});
 });

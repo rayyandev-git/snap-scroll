@@ -430,6 +430,21 @@
     });
     refreshColorCount();
 
+    // Quick Focus Score readout inside footer pill (zero extra popup height!)
+    try {
+      const fDay = await SnapFocus.getDayData();
+      const { score } = SnapFocus.computeScore(fDay);
+      const quickEl = $('popFocusQuick');
+      if (quickEl) quickEl.textContent = `Focus ${score} • ${fDay.reelsCount + fDay.shortsCount} Reels`;
+      const openFocus = $('popOpenFocusLink');
+      if (openFocus) {
+        openFocus.addEventListener('click', (e) => {
+          e.stopPropagation();
+          chrome.tabs.create({ url: chrome.runtime.getURL('src/editor/editor.html?view=focus') });
+        });
+      }
+    } catch {}
+
     $('cancelBtn').addEventListener('click', async () => {
       if (countdownTimer) {
         clearInterval(countdownTimer);
