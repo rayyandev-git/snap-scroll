@@ -3877,8 +3877,12 @@
     // KPI Cards
     const reels = day.reelsCount || 0;
     const shorts = day.shortsCount || 0;
-    $('fReelsTotal').textContent = String(reels + shorts);
+    const reelsLimit = cfg.reelsDailyLimit || 20;
+    $('fReelsTotal').textContent = `${reels + shorts} / ${reelsLimit}`;
     $('fReelsBreak').textContent = `${reels} IG/TikTok • ${shorts} YT Shorts`;
+    if ($('focusReelsLimitInput') && document.activeElement !== $('focusReelsLimitInput')) {
+      $('focusReelsLimitInput').value = String(reelsLimit);
+    }
     $('fChatTime').textContent = SnapFocus.formatDuration(day.chatSec || 0);
     $('fTabsRatio').textContent = `${day.activeTabs || 0} / ${day.inactiveTabs || 0}`;
     $('fSwitchesNote').textContent = `${day.switches || 0} domain switches today`;
@@ -3942,7 +3946,7 @@
       });
     }
 
-    // Top Sites Today
+    // Top Sites Today (1-click category re-tag saves directly to Custom Rules!)
     const domEl = $('focusDomainList');
     const domEntries = Object.entries(day.domains || {}).sort((a, b) => (b[1].sec || 0) - (a[1].sec || 0)).slice(0, 8);
     domEl.innerHTML = '';
@@ -3952,6 +3956,7 @@
       const maxSec = domEntries[0][1].sec || 1;
       domEntries.forEach(([host, info]) => {
         const pct = Math.max(4, Math.round(((info.sec || 0) / maxSec) * 100));
+        const curCat = (cfg.customRules && cfg.customRules[host]) || info.category || 'neutral';
         const row = document.createElement('div');
         row.className = 'fl-row';
         row.innerHTML = `
@@ -3960,10 +3965,86 @@
             <small>${SnapFocus.formatDuration(info.sec || 0)}</small>
             <div class="fl-progress"><i style="width:${pct}%"></i></div>
           </div>
-          <span class="cat-pill ${info.category || 'neutral'}">${info.category || 'neutral'}</span>
+          <button class="cat-pill ${curCat}" title="Click to re-tag & save rule">${curCat}</button>
         `;
+        row.querySelector('.cat-pill').addEventListener('click', async () => {
+          const order = ['productive', 'neutral', 'distraction'];
+          const next = order[(order.indexOf(curCat) + 1) % order.length];
+          const [latestCfg, latestDay] = await Promise.all([SnapFocus.getConfig(), SnapFocus.getDayData()]);
+          const customRules = { ...(latestCfg.customRules || {}), [host]: next };
+          await SnapFocus.saveConfig({ customRules });
+          if (latestDay.domains && latestDay.domains[host]) {
+            const sec = latestDay.domains[host].sec || 0;
+            const prev = latestDay.domains[host].category || 'neutral';
+            if (prev === 'productive') latestDay.productiveSec = Math.max(0, (latestDay.productiveSec || 0) - sec);
+            else if (prev === 'distraction') latestDay.distractionSec = Math.max(0, (latestDay.distractionSec || 0) - sec);
+            else latestDay.neutralSec = Math.max(0, (latestDay.neutralSec || 0) - sec);
+            if (next === 'productive') latestDay.productiveSec = (latestDay.productiveSec || 0) + sec;
+            else if (next === 'distraction') latestDay.distractionSec = (latestDay.distractionSec || 0) + sec;
+            else latestDay.neutralSec = (latestDay.neutralSec || 0) + sec;
+            latestDay.domains[host].category = next;
+            await SnapFocus.saveDayData(latestDay);
+          }
+          refreshFocusDashboard(false);
+          showToast(`${host} → ${next}`);
+        });
         domEl.appendChild(row);
       });
+    }
+
+    // 7-Day Focus Trend & Streak
+    const trendEl = $('focusTrendBars');
+    if (trendEl && typeof SnapFocus.getRecentDays === 'function') {
+      const days = await SnapFocus.getRecentDays(7);
+      const streak = SnapFocus.computeStreak(days);
+      if ($('focusStreakBadge')) $('focusStreakBadge').textContent = `🔥 ${streak}d streak`;
+      const dayLabels = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+      trendEl.innerHTML = '';
+      days.forEach((dd, idx) => {
+        const dt = new Date(`${dd.date}T12:00:00`);
+        const lbl = idx === days.length - 1 ? 'Today' : dayLabels[dt.getDay()];
+        const tot = (dd.productiveSec || 0) + (dd.neutralSec || 0) + (dd.distractionSec || 0);
+        const info = SnapFocus.computeScore(dd);
+        const hPct = tot < 10 ? 0 : Math.max(12, info.score);
+        const col = document.createElement('div');
+        col.className = `ft-col${idx === days.length - 1 ? ' today' : ''}`;
+        col.title = `${dd.date}: ${tot < 10 ? 'No data' : `Score ${info.score} (${SnapFocus.formatDuration(tot)})`}`;
+        col.innerHTML = `
+          <div class="ft-track"><div class="ft-fill ${info.cls}"></div></div>
+          <span class="ft-lbl">${lbl}</span>
+        `;
+        trendEl.appendChild(col);
+        gsap.to(col.querySelector('.ft-fill'), { height: `${hPct}%`, duration: 0.42, ease: 'power2.out' });
+      });
+    }
+
+    // Custom Site Rules List
+    const rulesEl = $('focusRulesList');
+    if (rulesEl) {
+      const entries = Object.entries(cfg.customRules || {});
+      rulesEl.innerHTML = '';
+      if (entries.length === 0) {
+        rulesEl.innerHTML = '<div class="fl-empty">No custom rules yet — click any site pill above or add one.</div>';
+      } else {
+        entries.forEach(([rHost, rCat]) => {
+          const row = document.createElement('div');
+          row.className = 'fl-row';
+          row.innerHTML = `
+            <div class="fl-main"><strong>${rHost}</strong></div>
+            <span class="cat-pill ${rCat}">${rCat}</span>
+            <button class="rule-del-btn" title="Remove rule">×</button>
+          `;
+          row.querySelector('.rule-del-btn').addEventListener('click', async () => {
+            const latestCfg = await SnapFocus.getConfig();
+            const nextRules = { ...(latestCfg.customRules || {}) };
+            delete nextRules[rHost];
+            await SnapFocus.saveConfig({ customRules: nextRules });
+            refreshFocusDashboard(false);
+            showToast(`Removed rule for ${rHost}`);
+          });
+          rulesEl.appendChild(row);
+        });
+      }
     }
   }
 
@@ -4022,9 +4103,37 @@
     $('focusResetBtn').addEventListener('click', async () => {
       if (!confirm("Reset today's local Focus stats?")) return;
       await SnapFocus.clearToday();
-      refreshFocusDashboard();
+      refreshFocusDashboard(false);
       showToast("Today's focus stats reset");
     });
+    const ruleForm = $('focusRuleForm');
+    if (ruleForm) {
+      ruleForm.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const raw = ($('focusRuleHost')?.value || '').trim().toLowerCase().replace(/^https?:\/\//, '').replace(/^www\./, '').split('/')[0];
+        const cat = $('focusRuleCat')?.value || 'productive';
+        if (!raw || !raw.includes('.')) {
+          showToast('Enter a valid domain (e.g. notion.so)', true);
+          return;
+        }
+        const cfg = await SnapFocus.getConfig();
+        const customRules = { ...(cfg.customRules || {}), [raw]: cat };
+        await SnapFocus.saveConfig({ customRules });
+        if ($('focusRuleHost')) $('focusRuleHost').value = '';
+        refreshFocusDashboard(false);
+        showToast(`Saved rule: ${raw} → ${cat}`);
+      });
+    }
+    const limitInput = $('focusReelsLimitInput');
+    if (limitInput) {
+      limitInput.addEventListener('change', async () => {
+        const val = Math.max(1, Math.min(500, Math.round(Number(limitInput.value) || 20)));
+        limitInput.value = String(val);
+        await SnapFocus.saveConfig({ reelsDailyLimit: val });
+        refreshFocusDashboard(false);
+        showToast(`Daily Reels limit set to ${val}`);
+      });
+    }
   }
 
   async function init() {

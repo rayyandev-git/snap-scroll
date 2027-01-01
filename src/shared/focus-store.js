@@ -44,19 +44,22 @@ const SnapFocus = (() => {
     return {
       enabled: true,
       scope: 'browser', // 'browser' | 'window'
-      targetWindowId: null
+      targetWindowId: null,
+      reelsDailyLimit: 20,
+      customRules: {} // { [host]: 'productive' | 'neutral' | 'distraction' }
     };
   }
 
-  function emptyDay() {
+  function emptyDay(dateStr = todayKey()) {
     return {
-      date: todayKey(),
+      date: dateStr,
       productiveSec: 0,
       neutralSec: 0,
       distractionSec: 0,
       chatSec: 0,
       reelsCount: 0,
       shortsCount: 0,
+      seenReelIds: [],   // unique IG/TikTok/YT Short IDs counted today
       switches: 0,
       activeTabs: 0,
       inactiveTabs: 0,
@@ -91,8 +94,14 @@ const SnapFocus = (() => {
     return 'neutral';
   }
 
-  function classifyDomain(host, path = '') {
+  function classifyDomain(host, path = '', customRules = null) {
     if (!host) return 'neutral';
+    if (customRules && typeof customRules === 'object') {
+      const exact = customRules[host];
+      if (exact) return exact;
+      const matchKey = Object.keys(customRules).find((k) => host === k || host.endsWith('.' + k));
+      if (matchKey) return customRules[matchKey];
+    }
     if (host.includes('youtube.com')) {
       if (path.includes('/shorts')) return 'distraction';
       return 'neutral';
@@ -180,6 +189,57 @@ const SnapFocus = (() => {
     return day;
   }
 
+  function dateKeyOffset(offsetDays = 0) {
+    const d = new Date();
+    d.setDate(d.getDate() - offsetDays);
+    const pad = (n) => String(n).padStart(2, '0');
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  }
+
+  async function getRecentDays(count = 7) {
+    const dates = [];
+    for (let i = count - 1; i >= 0; i--) dates.push(dateKeyOffset(i));
+    const keys = dates.map((dt) => `focusDay_${dt}`);
+    try {
+      const res = await chrome.storage.local.get(keys);
+      return dates.map((dt) => {
+        const key = `focusDay_${dt}`;
+        return res[key] ? { ...emptyDay(dt), ...res[key] } : emptyDay(dt);
+      });
+    } catch {
+      return dates.map((dt) => emptyDay(dt));
+    }
+  }
+
+  function computeStreak(days = []) {
+    let streak = 0;
+    for (let i = days.length - 1; i >= 0; i--) {
+      const d = days[i];
+      const tot = (d.productiveSec || 0) + (d.neutralSec || 0) + (d.distractionSec || 0);
+      if (tot < 10) {
+        if (i === days.length - 1) continue; // today not started yet doesn't break streak
+        break;
+      }
+      const { score } = computeScore(d);
+      if (score >= 60) streak++;
+      else break;
+    }
+    return streak;
+  }
+
+  async function pruneOldDays(maxDays = 30) {
+    try {
+      const all = await chrome.storage.local.get(null);
+      const cutoff = dateKeyOffset(maxDays);
+      const toRemove = Object.keys(all).filter((k) => {
+        if (!k.startsWith('focusDay_')) return false;
+        const dt = k.slice('focusDay_'.length);
+        return /^\d{4}-\d{2}-\d{2}$/.test(dt) && dt < cutoff;
+      });
+      if (toRemove.length > 0) await chrome.storage.local.remove(toRemove);
+    } catch {}
+  }
+
   return {
     todayKey,
     emptyDay,
@@ -193,6 +253,9 @@ const SnapFocus = (() => {
     saveConfig,
     getDayData,
     saveDayData,
-    clearToday
+    clearToday,
+    getRecentDays,
+    computeStreak,
+    pruneOldDays
   };
 })();

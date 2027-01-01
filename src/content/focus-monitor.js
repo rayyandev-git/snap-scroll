@@ -1,10 +1,12 @@
 /**
- * SnapScroll Local Focus Monitor Content Script
+ * SnapScroll Local Focus Monitor Content Script (v1.4.1)
  * Lightweight, zero message-content reading, 100% local to extension background worker.
  * Tracks:
- *  - YouTube: Shorts vs Long watch seconds, title, duration & completion %
- *  - Instagram / TikTok: unique Reels / videos scrolled
- *  - Chat apps: active focus time ONLY (never reads text!)
+ *  - Instagram Reels accurately by URL ID: /reels/<ID>/ or /reel/<ID>/
+ *  - YouTube Shorts vs Long watch seconds, title, duration & completion %
+ *  - TikTok unique videos scrolled
+ *  - Floating ultra-lightweight 5s animated SVG cartoon buddy + live Reels counter
+ *  - Smart video playing check (so watching lectures doesn't trigger false idle)
  */
 
 (() => {
@@ -20,31 +22,252 @@
   let lastYtKey = '';
   let lastYtSent = 0;
 
+  // Floating Cartoon Counter Pill state (Shadow DOM isolated, ~2 KB, zero video files!)
+  let pillDismissed = false;
+  let pillHost = null;
+  let pillShadow = null;
+  let pillState = { count: 0, limit: 20, lastId: '' };
+  let activeAnims = [];
+
   function send(msg) {
+    return new Promise((resolve) => {
+      try {
+        chrome.runtime.sendMessage(msg, (res) => {
+          void chrome.runtime.lastError;
+          resolve(res || null);
+        });
+      } catch {
+        resolve(null);
+      }
+    });
+  }
+
+  function extractInstagramReelId(pathname) {
+    // Matches: /reels/DhoG7txKL0D/ or /reel/DhoG7txKL0D/ or /username/reel/DhoG7txKL0D/
+    const m = String(pathname || '').match(/\/reels?\/([A-Za-z0-9_-]{5,32})(?:\/|$)/);
+    return m ? m[1] : '';
+  }
+
+  function isShortFeedPage() {
+    const p = location.pathname;
+    if (isInstagram && (p.startsWith('/reels/') || p.startsWith('/reel/') || /\/reels?\//.test(p))) return true;
+    if (isYouTube && p.startsWith('/shorts/')) return true;
+    if (isTikTok && (p.includes('/video/') || p === '/' || p.startsWith('/foryou'))) return true;
+    return false;
+  }
+
+  function getMood(count, limit) {
+    const lim = Math.max(1, limit || 20);
+    const ratio = count / lim;
+    if (ratio >= 1) {
+      return {
+        label: 'Take a break!',
+        color: '#ef4444',
+        bg: 'rgba(239, 68, 68, 0.14)',
+        face: '#fee2e2',
+        stroke: '#dc2626',
+        mouth: 'M14 25 Q20 19 26 25', // frown
+        eyes: 'x'
+      };
+    }
+    if (ratio >= 0.5) {
+      return {
+        label: 'Easy there...',
+        color: '#f59e0b',
+        bg: 'rgba(245, 158, 11, 0.14)',
+        face: '#fef3c7',
+        stroke: '#d97706',
+        mouth: 'M15 24 L25 23', // flat side-eye
+        eyes: 'side'
+      };
+    }
+    return {
+      label: 'All good',
+      color: '#10b981',
+      bg: 'rgba(16, 185, 129, 0.14)',
+      face: '#d1fae5',
+      stroke: '#059669',
+      mouth: 'M14 22 Q20 27 26 22', // happy smile
+      eyes: 'happy'
+    };
+  }
+
+  function renderCartoonSvg(mood) {
+    let eyesSvg = '';
+    if (mood.eyes === 'x') {
+      eyesSvg = `
+        <path d="M12 14 L16 18 M16 14 L12 18" stroke="${mood.stroke}" stroke-width="2" stroke-linecap="round"/>
+        <path d="M24 14 L28 18 M28 14 L24 18" stroke="${mood.stroke}" stroke-width="2" stroke-linecap="round"/>`;
+    } else if (mood.eyes === 'side') {
+      eyesSvg = `
+        <circle cx="15" cy="16" r="2.2" fill="${mood.stroke}"/>
+        <circle cx="26" cy="16" r="2.2" fill="${mood.stroke}"/>`;
+    } else {
+      eyesSvg = `
+        <circle cx="14" cy="16" r="2.1" fill="${mood.stroke}"/>
+        <circle cx="26" cy="16" r="2.1" fill="${mood.stroke}"/>`;
+    }
+    return `
+      <svg class="sf-buddy" width="38" height="38" viewBox="0 0 40 40" fill="none">
+        <circle cx="20" cy="20" r="17" fill="${mood.face}" stroke="${mood.stroke}" stroke-width="2.2"/>
+        <path d="M12 8 Q20 1 28 8" stroke="${mood.stroke}" stroke-width="2" stroke-linecap="round" fill="none"/>
+        <g class="sf-eyes">${eyesSvg}</g>
+        <path d="${mood.mouth}" stroke="${mood.stroke}" stroke-width="2.2" stroke-linecap="round" fill="none"/>
+      </svg>`;
+  }
+
+  function ensurePill() {
+    if (pillDismissed || !document.body) return null;
+    if (pillHost && pillHost.isConnected) return pillShadow;
+
+    pillHost = document.createElement('div');
+    pillHost.id = 'snapscroll-focus-reel-pill';
+    pillHost.style.cssText = 'position:fixed;top:14px;left:50%;transform:translateX(-50%);z-index:2147483645;pointer-events:auto;';
+    pillShadow = pillHost.attachShadow({ mode: 'open' });
+    pillShadow.innerHTML = `
+      <style>
+        .wrap{display:flex;align-items:center;gap:10px;padding:7px 12px 7px 8px;border-radius:999px;background:rgba(24,24,27,0.92);backdrop-filter:blur(10px);color:#f4f4f5;border:1px solid rgba(255,255,255,0.14);box-shadow:0 10px 28px rgba(0,0,0,0.34);font-family:system-ui,-apple-system,Segoe UI,sans-serif;font-size:12px;line-height:1.2;user-select:none}
+        .avatar{width:38px;height:38px;flex-shrink:0;display:grid;place-items:center}
+        .meta{display:flex;flex-direction:column;gap:3px;min-width:128px}
+        .top{display:flex;align-items:baseline;justify-content:space-between;gap:8px}
+        .top strong{font-size:13px;font-variant-numeric:tabular-nums;color:#fff}
+        .mood{font-size:10.5px;font-weight:600}
+        .bar{height:4px;border-radius:999px;background:rgba(255,255,255,0.14);overflow:hidden}
+        .bar i{display:block;height:100%;border-radius:999px;width:0%}
+        .close{border:none;background:rgba(255,255,255,0.08);color:#d4d4d8;width:22px;height:22px;border-radius:50%;cursor:pointer;font-size:13px;display:grid;place-items:center;padding:0;margin-left:2px}
+        .close:hover{background:rgba(255,255,255,0.18);color:#fff}
+      </style>
+      <div class="wrap">
+        <div class="avatar" id="sfAvatar"></div>
+        <div class="meta">
+          <div class="top">
+            <strong id="sfCount">0 / 20</strong>
+            <span class="mood" id="sfMood">All good</span>
+          </div>
+          <div class="bar"><i id="sfBar"></i></div>
+        </div>
+        <button class="close" id="sfClose" title="Hide counter on this tab">×</button>
+      </div>`;
+    pillShadow.getElementById('sfClose').addEventListener('click', () => {
+      pillDismissed = true;
+      stopCartoonAnims();
+      pillHost?.remove();
+      pillHost = null;
+      pillShadow = null;
+    });
+    document.body.appendChild(pillHost);
+    return pillShadow;
+  }
+
+  function stopCartoonAnims() {
+    activeAnims.forEach((a) => { try { a.cancel(); } catch {} });
+    activeAnims = [];
+  }
+
+  // Ultra-lightweight 5-second live cartoon animation cycle (Web Animations API, 0% idle CPU)
+  function play5sCartoonCycle(avatarEl, countEl) {
+    stopCartoonAnims();
     try {
-      chrome.runtime.sendMessage(msg).catch(() => {});
+      const svg = avatarEl?.querySelector('.sf-buddy');
+      const eyes = avatarEl?.querySelector('.sf-eyes');
+      if (svg && typeof svg.animate === 'function') {
+        activeAnims.push(svg.animate([
+          { transform: 'scale(1) rotate(0deg) translateY(0px)' },
+          { transform: 'scale(1.12) rotate(-10deg) translateY(-3px)', offset: 0.14 },
+          { transform: 'scale(1.06) rotate(9deg) translateY(-1px)', offset: 0.30 },
+          { transform: 'scale(1.04) rotate(-6deg) translateY(-2px)', offset: 0.50 },
+          { transform: 'scale(1.02) rotate(4deg) translateY(0px)', offset: 0.72 },
+          { transform: 'scale(1) rotate(0deg) translateY(0px)' }
+        ], { duration: 5000, easing: 'ease-in-out' }));
+      }
+      if (eyes && typeof eyes.animate === 'function') {
+        activeAnims.push(eyes.animate([
+          { transform: 'scaleY(1)', transformOrigin: 'center' },
+          { transform: 'scaleY(0.1)', offset: 0.24 },
+          { transform: 'scaleY(1)', offset: 0.28 },
+          { transform: 'scaleY(1)', offset: 0.76 },
+          { transform: 'scaleY(0.1)', offset: 0.80 },
+          { transform: 'scaleY(1)' }
+        ], { duration: 5000, easing: 'linear' }));
+      }
+      if (countEl && typeof countEl.animate === 'function') {
+        activeAnims.push(countEl.animate([
+          { transform: 'scale(1)' },
+          { transform: 'scale(1.22)' },
+          { transform: 'scale(1)' }
+        ], { duration: 360, easing: 'ease-out' }));
+      }
     } catch {}
+  }
+
+  function updatePill(animate = false) {
+    if (!isShortFeedPage() || pillDismissed) {
+      if (pillHost) {
+        stopCartoonAnims();
+        pillHost.remove();
+        pillHost = null;
+        pillShadow = null;
+      }
+      return;
+    }
+    const sh = ensurePill();
+    if (!sh) return;
+    const mood = getMood(pillState.count, pillState.limit);
+    const avatar = sh.getElementById('sfAvatar');
+    const countEl = sh.getElementById('sfCount');
+    const moodEl = sh.getElementById('sfMood');
+    const barEl = sh.getElementById('sfBar');
+    avatar.innerHTML = renderCartoonSvg(mood);
+    countEl.textContent = `${pillState.count} / ${pillState.limit} Reels`;
+    moodEl.textContent = mood.label;
+    moodEl.style.color = mood.color;
+    const pct = Math.min(100, Math.round((pillState.count / Math.max(1, pillState.limit)) * 100));
+    barEl.style.width = `${pct}%`;
+    barEl.style.background = mood.color;
+    if (animate) play5sCartoonCycle(avatar, countEl);
+  }
+
+  async function syncReelStatus(animate = false) {
+    const res = await send({ type: 'FOCUS_GET_REEL_STATUS' });
+    if (res && typeof res.count === 'number') {
+      pillState.count = res.count;
+      pillState.limit = res.limit || 20;
+      if (res.enabled === false) {
+        if (pillHost) { pillHost.remove(); pillHost = null; pillShadow = null; }
+        return;
+      }
+      updatePill(animate);
+    }
   }
 
   // ---- YouTube Shorts & Long Video Watch Tracker ----
   function checkYouTube() {
-    if (!isYouTube) return;
-    if (document.hidden) return;
+    if (!isYouTube || document.hidden) return;
     const path = location.pathname;
     const video = document.querySelector('video');
     if (!video) return;
 
     if (path.startsWith('/shorts/')) {
-      const sid = path.split('/shorts/')[1]?.split(/[?/]/)[0] || path;
-      if (sid && !seenReels.has(sid)) {
-        seenReels.add(sid);
-        send({ type: 'FOCUS_SHORT_SCROLLED', id: sid });
+      const sid = path.split('/shorts/')[1]?.split(/[?/]/)[0] || '';
+      if (sid && !seenReels.has(`yt_${sid}`)) {
+        seenReels.add(`yt_${sid}`);
+        send({ type: 'FOCUS_SHORT_SCROLLED', id: `yt_${sid}` }).then((res) => {
+          if (res && typeof res.count === 'number') {
+            pillState.count = res.count;
+            pillState.limit = res.limit || 20;
+            updatePill(true);
+          } else {
+            syncReelStatus(true);
+          }
+        });
+      } else {
+        updatePill(false);
       }
       if (!video.paused && video.readyState >= 2) {
         const titleEl = document.querySelector('yt-shorts-video-title-view-model, h2.ytShortsVideoTitleViewModelShortsVideoTitle');
         send({
           type: 'FOCUS_YT_TICK',
-          id: sid,
+          id: sid || path,
           kind: 'short',
           title: (titleEl?.textContent || document.title || 'YouTube Short').replace(/ - YouTube$/i, '').trim().slice(0, 110),
           watchedDelta: 5,
@@ -53,6 +276,8 @@
       }
       return;
     }
+
+    updatePill(false);
 
     if (path === '/watch') {
       const vid = new URLSearchParams(location.search).get('v') || '';
@@ -81,38 +306,74 @@
     }
   }
 
-  // ---- Instagram / TikTok Unique Reel Scroll Counter ----
+  // ---- Instagram / TikTok Accurate URL-Based Reel Scroll Counter ----
   function checkReels() {
-    if (!isInstagram && !isTikTok) return;
-    if (document.hidden) return;
+    if ((!isInstagram && !isTikTok) || document.hidden) return;
     const path = location.pathname;
 
-    if (isInstagram && (path.startsWith('/reels/') || path.startsWith('/reel/'))) {
-      const rid = path.split('/').filter(Boolean)[1] || path;
-      if (rid && !seenReels.has(rid)) {
-        seenReels.add(rid);
-        send({ type: 'FOCUS_REEL_SCROLLED', id: rid, site: 'instagram.com' });
-      }
-    } else if (isInstagram && path === '/') {
-      // Count visible unique video elements scrolled in feed
-      document.querySelectorAll('video').forEach((v, idx) => {
-        const r = v.getBoundingClientRect();
-        if (r.height > 150 && r.top >= 0 && r.top < window.innerHeight * 0.65) {
-          const key = v.currentSrc || v.src || `ig_${idx}_${Math.round(window.scrollY / 400)}`;
-          if (!seenReels.has(key)) {
-            seenReels.add(key);
-            send({ type: 'FOCUS_REEL_SCROLLED', id: key.slice(0, 60), site: 'instagram.com' });
-          }
+    if (isInstagram) {
+      const rid = extractInstagramReelId(path);
+      if (rid) {
+        const key = `ig_${rid}`;
+        if (!seenReels.has(key)) {
+          seenReels.add(key);
+          pillState.lastId = rid;
+          send({ type: 'FOCUS_REEL_SCROLLED', id: key, site: 'instagram.com' }).then((res) => {
+            if (res && typeof res.count === 'number') {
+              pillState.count = res.count;
+              pillState.limit = res.limit || 20;
+              updatePill(true);
+            } else {
+              syncReelStatus(true);
+            }
+          });
+        } else {
+          updatePill(false);
         }
-      });
-    } else if (isTikTok) {
-      const tid = path.includes('/video/') ? path : `${path}_${Math.round(window.scrollY / 500)}`;
-      if (!seenReels.has(tid)) {
+        return;
+      }
+      // Hide pill when leaving /reels/ pages back to profile/messages/home
+      updatePill(false);
+      return;
+    }
+
+    if (isTikTok) {
+      const m = path.match(/\/video\/(\d+)/);
+      const tid = m ? `tt_${m[1]}` : (isShortFeedPage() ? `tt_${path}_${Math.round(window.scrollY / 500)}` : '');
+      if (tid && !seenReels.has(tid)) {
         seenReels.add(tid);
-        send({ type: 'FOCUS_REEL_SCROLLED', id: tid.slice(0, 60), site: 'tiktok.com' });
+        send({ type: 'FOCUS_REEL_SCROLLED', id: tid.slice(0, 60), site: 'tiktok.com' }).then((res) => {
+          if (res && typeof res.count === 'number') {
+            pillState.count = res.count;
+            pillState.limit = res.limit || 20;
+            updatePill(true);
+          } else {
+            syncReelStatus(true);
+          }
+        });
+      } else {
+        updatePill(false);
       }
     }
   }
+
+  // Respond to smart idle video check from service worker
+  chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+    if (msg?.type === 'FOCUS_CHECK_VIDEO_PLAYING') {
+      const videos = Array.from(document.querySelectorAll('video'));
+      const playing = videos.some((v) => !v.paused && !v.ended && v.readyState >= 2);
+      sendResponse({ playing });
+      return false;
+    }
+    return false;
+  });
+
+  // Initial sync if landed directly on a Reel/Short URL
+  if (isShortFeedPage()) {
+    syncReelStatus(false);
+  }
+  if (isYouTube) checkYouTube();
+  if (isInstagram || isTikTok) checkReels();
 
   // Lightweight 5-second interval (near-0% CPU)
   setInterval(() => {
@@ -120,7 +381,7 @@
     if (isInstagram || isTikTok) checkReels();
   }, 5000);
 
-  // Also detect SPA URL changes immediately (Reels/Shorts swipe)
+  // Instant SPA URL change detector for Reels/Shorts swipes (exact URL ID tracking!)
   let prevHref = location.href;
   setInterval(() => {
     if (location.href !== prevHref) {
@@ -128,5 +389,5 @@
       if (isYouTube) checkYouTube();
       if (isInstagram || isTikTok) checkReels();
     }
-  }, 1200);
+  }, 800);
 })();

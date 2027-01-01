@@ -567,26 +567,46 @@ chrome.idle.onStateChanged.addListener((newState) => {
   focusRuntime.lastTickTs = Date.now();
 });
 
+async function isActiveTabPlayingVideo(tabId) {
+  if (!tabId) return false;
+  return new Promise((resolve) => {
+    try {
+      chrome.tabs.sendMessage(tabId, { type: 'FOCUS_CHECK_VIDEO_PLAYING' }, (res) => {
+        if (chrome.runtime.lastError) return resolve(false);
+        resolve(!!res?.playing);
+      });
+    } catch {
+      resolve(false);
+    }
+  });
+}
+
 async function recordFocusTick() {
-  if (focusRuntime.isIdle) {
-    focusRuntime.lastTickTs = Date.now();
-    return;
-  }
   const cfg = await SnapFocus.getConfig();
   if (!cfg.enabled) {
     focusRuntime.lastTickTs = Date.now();
     return;
   }
 
-  const now = Date.now();
-  const deltaSec = Math.min(30, Math.max(1, Math.round((now - focusRuntime.lastTickTs) / 1000)));
-  focusRuntime.lastTickTs = now;
-
   const queryOpts = cfg.scope === 'window' && cfg.targetWindowId
     ? { active: true, windowId: cfg.targetWindowId }
     : { active: true, lastFocusedWindow: true };
 
   const [activeTab] = await chrome.tabs.query(queryOpts).catch(() => []);
+
+  // Smart Video Idle Fix: keep tracking if user is watching a video without moving mouse
+  if (focusRuntime.isIdle) {
+    const playing = await isActiveTabPlayingVideo(activeTab?.id);
+    if (!playing) {
+      focusRuntime.lastTickTs = Date.now();
+      return;
+    }
+  }
+
+  const now = Date.now();
+  const deltaSec = Math.min(30, Math.max(1, Math.round((now - focusRuntime.lastTickTs) / 1000)));
+  focusRuntime.lastTickTs = now;
+
   const allTabs = await chrome.tabs.query(
     cfg.scope === 'window' && cfg.targetWindowId ? { windowId: cfg.targetWindowId } : {}
   ).catch(() => []);
@@ -609,8 +629,8 @@ async function recordFocusTick() {
   let path = '';
   try { path = new URL(activeTab.url).pathname; } catch {}
 
-  let cat = SnapFocus.classifyDomain(host, path);
-  if (host.includes('youtube.com') && path === '/watch') {
+  let cat = SnapFocus.classifyDomain(host, path, cfg.customRules);
+  if (host.includes('youtube.com') && path === '/watch' && !(cfg.customRules && cfg.customRules[host])) {
     cat = SnapFocus.classifyYouTubeTitle(activeTab.title || '', 'long');
   }
 
@@ -659,6 +679,7 @@ async function recordFocusTick() {
 
 // Run lightweight alarm every 30s (MV3 minimum for reliable background wakes)
 chrome.alarms.create('snapFocusTick', { periodInMinutes: 0.5 });
+SnapFocus.pruneOldDays(30).catch(() => {});
 chrome.alarms.onAlarm.addListener((alarm) => {
   if (alarm.name === 'snapFocusTick') {
     recordFocusTick().catch(() => {});
@@ -676,17 +697,61 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     return true;
   }
 
+  if (msg.type === 'FOCUS_GET_REEL_STATUS') {
+    Promise.all([SnapFocus.getConfig(), SnapFocus.getDayData()])
+      .then(([cfg, day]) => sendResponse({
+        ok: true,
+        enabled: !!cfg.enabled,
+        count: (day.reelsCount || 0) + (day.shortsCount || 0),
+        limit: cfg.reelsDailyLimit || 20
+      }))
+      .catch(() => sendResponse({ ok: false }));
+    return true;
+  }
+
   (async () => {
     const cfg = await SnapFocus.getConfig();
-    if (!cfg.enabled) return;
+    if (!cfg.enabled) {
+      sendResponse({ ok: true, enabled: false });
+      return;
+    }
     const day = await SnapFocus.getDayData();
+    day.seenReelIds = Array.isArray(day.seenReelIds) ? day.seenReelIds : [];
 
     if (msg.type === 'FOCUS_REEL_SCROLLED') {
-      day.reelsCount = (day.reelsCount || 0) + 1;
-      await SnapFocus.saveDayData(day);
+      const id = String(msg.id || '').slice(0, 80);
+      if (!id || !day.seenReelIds.includes(id)) {
+        if (id) {
+          day.seenReelIds.push(id);
+          if (day.seenReelIds.length > 500) day.seenReelIds = day.seenReelIds.slice(-500);
+        }
+        day.reelsCount = (day.reelsCount || 0) + 1;
+        await SnapFocus.saveDayData(day);
+      }
+      sendResponse({
+        ok: true,
+        enabled: true,
+        count: (day.reelsCount || 0) + (day.shortsCount || 0),
+        limit: cfg.reelsDailyLimit || 20
+      });
+      return;
     } else if (msg.type === 'FOCUS_SHORT_SCROLLED') {
-      day.shortsCount = (day.shortsCount || 0) + 1;
-      await SnapFocus.saveDayData(day);
+      const id = String(msg.id || '').slice(0, 80);
+      if (!id || !day.seenReelIds.includes(id)) {
+        if (id) {
+          day.seenReelIds.push(id);
+          if (day.seenReelIds.length > 500) day.seenReelIds = day.seenReelIds.slice(-500);
+        }
+        day.shortsCount = (day.shortsCount || 0) + 1;
+        await SnapFocus.saveDayData(day);
+      }
+      sendResponse({
+        ok: true,
+        enabled: true,
+        count: (day.reelsCount || 0) + (day.shortsCount || 0),
+        limit: cfg.reelsDailyLimit || 20
+      });
+      return;
     } else if (msg.type === 'FOCUS_YT_TICK') {
       day.youtubeLogs = day.youtubeLogs || [];
       let item = day.youtubeLogs.find((y) => y.id === msg.id);
@@ -709,10 +774,10 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       item.ts = Date.now();
       await SnapFocus.saveDayData(day);
     }
-  })().catch(() => {});
+    sendResponse({ ok: true });
+  })().catch(() => sendResponse({ ok: false }));
 
-  sendResponse({ ok: true });
-  return false;
+  return true;
 });
 
 // Trigger quick tick when switching tabs

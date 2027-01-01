@@ -430,12 +430,32 @@
     });
     refreshColorCount();
 
-    // Quick Focus Score readout inside footer pill (zero extra popup height!)
+    // Quick Focus Score readout + 1-click Pause/Resume inside footer pill (zero extra popup height!)
     try {
-      const fDay = await SnapFocus.getDayData();
+      const [fCfg, fDay] = await Promise.all([SnapFocus.getConfig(), SnapFocus.getDayData()]);
       const { score } = SnapFocus.computeScore(fDay);
       const quickEl = $('popFocusQuick');
-      if (quickEl) quickEl.textContent = `Focus ${score} • ${fDay.reelsCount + fDay.shortsCount} Reels`;
+      const toggleEl = $('popFocusToggleBtn');
+      const renderPopFocus = (cfg, day) => {
+        const sc = SnapFocus.computeScore(day).score;
+        if (quickEl) quickEl.textContent = cfg.enabled ? `Focus ${sc} • ${day.reelsCount + day.shortsCount} Reels` : 'Focus Paused';
+        if (toggleEl) {
+          toggleEl.textContent = cfg.enabled ? '⏸' : '▶';
+          toggleEl.classList.toggle('paused', !cfg.enabled);
+          toggleEl.title = cfg.enabled ? 'Pause Focus tracking' : 'Resume Focus tracking';
+        }
+      };
+      renderPopFocus(fCfg, fDay);
+      if (toggleEl) {
+        toggleEl.addEventListener('click', async (e) => {
+          e.stopPropagation();
+          const cur = await SnapFocus.getConfig();
+          const next = await SnapFocus.saveConfig({ enabled: !cur.enabled });
+          const curDay = await SnapFocus.getDayData();
+          renderPopFocus(next, curDay);
+          showToast(next.enabled ? 'Focus tracking ON' : 'Focus tracking paused', false);
+        });
+      }
       const openFocus = $('popOpenFocusLink');
       if (openFocus) {
         openFocus.addEventListener('click', (e) => {

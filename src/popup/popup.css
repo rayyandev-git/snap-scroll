@@ -586,6 +586,29 @@ button {
   height: 14px;
 }
 
+.privacy-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.pop-focus-toggle {
+  display: inline-grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 999px;
+  font-size: 10px;
+  background: rgba(16, 185, 129, 0.16);
+  color: inherit;
+  cursor: pointer;
+}
+
+.pop-focus-toggle.paused {
+  background: rgba(113, 113, 122, 0.2);
+  opacity: 0.78;
+}
+
 .privacy-link {
   font-size: 11px;
   opacity: 0.9;

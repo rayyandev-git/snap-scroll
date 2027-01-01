@@ -639,12 +639,38 @@
 
           <div class="focus-right-stack">
             <section class="st-panel">
+              <div class="fpanel-head">
+                <h3>7-Day Focus Trend</h3>
+                <span class="streak-pill" id="focusStreakBadge">🔥 0d streak</span>
+              </div>
+              <div class="focus-trend-bars" id="focusTrendBars"></div>
+            </section>
+            <section class="st-panel">
               <h3>Boredom &amp; Switch Flow</h3>
               <div class="focus-list" id="focusTransList"></div>
             </section>
             <section class="st-panel">
-              <h3>Top Sites Today</h3>
+              <h3>Top Sites Today (Click pill to re-tag)</h3>
               <div class="focus-list" id="focusDomainList"></div>
+            </section>
+            <section class="st-panel">
+              <div class="fpanel-head">
+                <h3>Custom Rules &amp; Reels Limit</h3>
+                <label class="reels-limit-ctl" title="Daily soft limit for the floating cartoon Reels counter">
+                  <span>Limit</span>
+                  <input type="number" id="focusReelsLimitInput" class="num-input sm-num" min="1" max="500" value="20" />
+                </label>
+              </div>
+              <form class="rule-add-row" id="focusRuleForm">
+                <input type="text" id="focusRuleHost" class="text-input" placeholder="e.g. notion.so or x.com" autocomplete="off" />
+                <select id="focusRuleCat" class="select">
+                  <option value="productive">Productive</option>
+                  <option value="neutral">Neutral</option>
+                  <option value="distraction">Distraction</option>
+                </select>
+                <button type="submit" class="btn primary sm">Add</button>
+              </form>
+              <div class="focus-list compact-list" id="focusRulesList"></div>
             </section>
           </div>
         </div>
