@@ -1,0 +1,53 @@
+{
+  "manifest_version": 3,
+  "name": "SnapScroll — Private Full-Page Capture",
+  "version": "1.0.0",
+  "description": "100% private full-page, visible area, and region screenshot capture with built-in editor, PDF export, and zero URL tracking.",
+  "icons": {
+    "16": "icons/icon16.png",
+    "32": "icons/icon32.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "permissions": [
+    "activeTab",
+    "scripting",
+    "storage",
+    "downloads"
+  ],
+  "background": {
+    "service_worker": "src/background/service-worker.js"
+  },
+  "action": {
+    "default_popup": "src/popup/popup.html",
+    "default_title": "SnapScroll — Private Capture",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "32": "icons/icon32.png",
+      "48": "icons/icon48.png"
+    }
+  },
+  "commands": {
+    "capture-full-page": {
+      "suggested_key": {
+        "default": "Alt+Shift+1"
+      },
+      "description": "Capture full page screenshot"
+    },
+    "capture-visible": {
+      "suggested_key": {
+        "default": "Alt+Shift+2"
+      },
+      "description": "Capture visible area"
+    },
+    "capture-region": {
+      "suggested_key": {
+        "default": "Alt+Shift+3"
+      },
+      "description": "Capture selected region"
+    }
+  },
+  "content_security_policy": {
+    "extension_pages": "script-src 'self'; object-src 'self';"
+  }
+}

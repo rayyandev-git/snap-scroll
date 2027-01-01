@@ -1,0 +1,493 @@
+/**
+ * SnapScroll Background Service Worker (Manifest V3)
+ * Zero external requests, zero background URL reading.
+ * Only interacts with the active tab when explicitly triggered by the user.
+ */
+
+importScripts('../shared/storage.js');
+
+const state = {
+  capturing: false,
+  cancelled: false,
+  progress: 0,
+  stepLabel: ''
+};
+
+function sleep(ms) {
+  return new Promise((r) => setTimeout(r, ms));
+}
+
+function broadcast(msg) {
+  chrome.runtime.sendMessage(msg).catch(() => {
+    // Popup might be closed during capture — safe to ignore
+  });
+}
+
+function setBadge(text, color = '#6366f1') {
+  chrome.action.setBadgeText({ text });
+  if (text) {
+    chrome.action.setBadgeBackgroundColor({ color });
+  }
+}
+
+async function captureTabSafe(windowId, retries = 4) {
+  for (let i = 0; i < retries; i++) {
+    try {
+      return await chrome.tabs.captureVisibleTab(windowId, { format: 'png' });
+    } catch (err) {
+      const msg = String(err?.message || err);
+      if (msg.includes('MAX_CAPTURE_VISIBLE_TAB_CALLS_PER_SECOND') || msg.includes('quota')) {
+        await sleep(550 + i * 180);
+        continue;
+      }
+      throw err;
+    }
+  }
+  throw new Error('Capture rate limit exceeded. Please try again.');
+}
+
+async function ensureContentScript(tabId) {
+  try {
+    const resp = await chrome.tabs.sendMessage(tabId, { type: 'SNAP_PING' });
+    if (resp?.ok) return;
+  } catch {
+    // Not injected yet
+  }
+  await chrome.scripting.executeScript({
+    target: { tabId },
+    files: ['src/content/capture.js']
+  });
+}
+
+async function getActiveTab() {
+  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  if (!tab || !tab.id) throw new Error('No active tab found.');
+  const url = tab.url || '';
+  if (
+    url.startsWith('chrome://') ||
+    url.startsWith('chrome-extension://') ||
+    url.startsWith('edge://') ||
+    url.startsWith('about:') ||
+    url.startsWith('https://chrome.google.com/webstore') ||
+    url.startsWith('https://chromewebstore.google.com')
+  ) {
+    throw new Error('Chrome protects system & Web Store pages from screenshot capture.');
+  }
+  return tab;
+}
+
+async function openEditorWithSession(sessionId, mode = 'editor') {
+  const url = chrome.runtime.getURL(`src/editor/editor.html?session=${encodeURIComponent(sessionId)}&view=${mode}`);
+  await chrome.tabs.create({ url });
+}
+
+async function handleFullPageCapture(options = {}) {
+  if (state.capturing) throw new Error('A capture is already in progress.');
+
+  const settings = await SnapStorage.getSettings();
+  const hideSticky = options.hideSticky ?? settings.hideSticky;
+  const hideScrollbars = options.hideScrollbars ?? settings.hideScrollbars;
+  const scrollDelay = Math.max(200, Number(options.scrollDelay ?? settings.scrollDelay) || 480);
+
+  const tab = await getActiveTab();
+  state.capturing = true;
+  state.cancelled = false;
+  state.progress = 2;
+  state.stepLabel = 'Preparing page...';
+  setBadge('...');
+
+  let injected = false;
+  try {
+    await ensureContentScript(tab.id);
+    injected = true;
+
+    const info = await chrome.tabs.sendMessage(tab.id, {
+      type: 'SNAP_PREPARE',
+      hideScrollbars
+    });
+
+    if (!info || !info.ok) {
+      throw new Error(info?.error || 'Could not measure page dimensions.');
+    }
+
+    const { totalWidth, totalHeight, viewportWidth, viewportHeight, dpr } = info;
+    const title = tab.title || 'Untitled Page';
+    const maxScrollY = Math.max(0, totalHeight - viewportHeight);
+
+    // Build scroll stops covering the full page cleanly
+    const stops = [];
+    if (maxScrollY === 0) {
+      stops.push(0);
+    } else {
+      for (let y = 0; y < maxScrollY; y += viewportHeight) {
+        stops.push(y);
+      }
+      stops.push(maxScrollY);
+    }
+
+    const tiles = [];
+    for (let i = 0; i < stops.length; i++) {
+      if (state.cancelled) {
+        throw new Error('CANCELLED');
+      }
+
+      const targetY = stops[i];
+      const pct = Math.round(((i) / stops.length) * 90) + 5;
+      state.progress = pct;
+      state.stepLabel = `Capturing section ${i + 1} of ${stops.length}...`;
+      setBadge(`${i + 1}/${stops.length}`);
+      broadcast({
+        type: 'SNAP_PROGRESS',
+        progress: pct,
+        label: state.stepLabel,
+        current: i + 1,
+        total: stops.length
+      });
+
+      await chrome.tabs.sendMessage(tab.id, {
+        type: 'SNAP_PILL_UPDATE',
+        text: `Capturing ${i + 1} / ${stops.length}`
+      }).catch(() => {});
+
+      const scrollResp = await chrome.tabs.sendMessage(tab.id, {
+        type: 'SNAP_SCROLL_TO',
+        y: targetY,
+        hideSticky: hideSticky && i > 0
+      });
+
+      // Wait for paint & lazy images + stay comfortably inside Chrome capture quota
+      await sleep(i === 0 ? Math.min(scrollDelay, 320) : Math.max(scrollDelay, 500));
+
+      if (state.cancelled) {
+        throw new Error('CANCELLED');
+      }
+
+      // Hide floating pill strictly during screenshot frame so it never appears in output
+      await chrome.tabs.sendMessage(tab.id, { type: 'SNAP_PILL_VISIBLE', visible: false }).catch(() => {});
+      await sleep(30);
+      const dataUrl = await captureTabSafe(tab.windowId);
+      await chrome.tabs.sendMessage(tab.id, { type: 'SNAP_PILL_VISIBLE', visible: true }).catch(() => {});
+      // Broadcast live preview frame straight into the Popup scanner!
+      broadcast({
+        type: 'SNAP_PROGRESS',
+        progress: Math.min(94, pct + Math.round(90 / stops.length)),
+        label: `Snapped section ${i + 1} of ${stops.length}`,
+        current: i + 1,
+        total: stops.length,
+        preview: dataUrl
+      });
+      tiles.push({
+        dataUrl,
+        y: scrollResp?.actualY ?? targetY,
+        x: 0
+      });
+    }
+
+    // Optional non-destructive Auto-Blur (default OFF in Settings)
+    let redactRects = [];
+    if (settings.autoBlur) {
+      const det = await chrome.tabs.sendMessage(tab.id, { type: 'SNAP_DETECT_SENSITIVE' }).catch(() => null);
+      if (det?.ok && Array.isArray(det.rects)) redactRects = det.rects;
+    }
+
+    // Restore page immediately before opening editor
+    await chrome.tabs.sendMessage(tab.id, { type: 'SNAP_CLEANUP' }).catch(() => {});
+    injected = false;
+
+    state.progress = 96;
+    state.stepLabel = 'Stitching full page...';
+    broadcast({ type: 'SNAP_PROGRESS', progress: 96, label: state.stepLabel });
+
+    const sessionId = `sess_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    await SnapStorage.saveTempSession({
+      id: sessionId,
+      mode: 'fullpage',
+      title,
+      // Privacy first: only store page URL if user explicitly enabled it in Settings
+      url: settings.savePageUrl ? (tab.url || '') : '',
+      totalWidth,
+      totalHeight,
+      viewportWidth,
+      viewportHeight,
+      dpr: dpr || 1,
+      tiles,
+      redactRects,
+      createdAt: Date.now()
+    });
+
+    state.progress = 100;
+    state.stepLabel = 'Done!';
+    setBadge('');
+    broadcast({ type: 'SNAP_DONE', sessionId });
+
+    await openEditorWithSession(sessionId);
+    return { ok: true, sessionId };
+  } catch (err) {
+    if (injected) {
+      await chrome.tabs.sendMessage(tab.id, { type: 'SNAP_CLEANUP' }).catch(() => {});
+    }
+    setBadge('');
+    if (err?.message === 'CANCELLED') {
+      broadcast({ type: 'SNAP_CANCELLED' });
+      return { ok: false, cancelled: true };
+    }
+    broadcast({ type: 'SNAP_ERROR', error: err?.message || 'Capture failed.' });
+    return { ok: false, error: err?.message || 'Capture failed.' };
+  } finally {
+    state.capturing = false;
+    state.cancelled = false;
+  }
+}
+
+async function handleVisibleCapture() {
+  if (state.capturing) throw new Error('A capture is already in progress.');
+  const settings = await SnapStorage.getSettings();
+  const tab = await getActiveTab();
+  state.capturing = true;
+  setBadge('...');
+
+  try {
+    const dataUrl = await captureTabSafe(tab.windowId);
+    const sessionId = `sess_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    await SnapStorage.saveTempSession({
+      id: sessionId,
+      mode: 'visible',
+      title: tab.title || 'Visible Area',
+      url: settings.savePageUrl ? (tab.url || '') : '',
+      tiles: [{ dataUrl, x: 0, y: 0 }],
+      dpr: 1,
+      createdAt: Date.now()
+    });
+    setBadge('');
+    broadcast({ type: 'SNAP_DONE', sessionId });
+    await openEditorWithSession(sessionId);
+    return { ok: true, sessionId };
+  } catch (err) {
+    setBadge('');
+    broadcast({ type: 'SNAP_ERROR', error: err?.message || 'Capture failed.' });
+    return { ok: false, error: err?.message || 'Capture failed.' };
+  } finally {
+    state.capturing = false;
+  }
+}
+
+async function startRegionSelect() {
+  const tab = await getActiveTab();
+  await ensureContentScript(tab.id);
+  await chrome.tabs.sendMessage(tab.id, { type: 'SNAP_START_REGION' });
+  return { ok: true };
+}
+
+async function finalizeRegionCapture(rect, senderTab) {
+  const settings = await SnapStorage.getSettings();
+  const tab = senderTab || (await getActiveTab());
+  setBadge('...');
+  try {
+    // Allow overlay removal frame to settle
+    await sleep(120);
+    const dataUrl = await captureTabSafe(tab.windowId);
+    const sessionId = `sess_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    await SnapStorage.saveTempSession({
+      id: sessionId,
+      mode: 'region',
+      title: tab.title || 'Selected Area',
+      url: settings.savePageUrl ? (tab.url || '') : '',
+      tiles: [{ dataUrl, x: 0, y: 0 }],
+      cropRect: rect,
+      dpr: rect.dpr || 1,
+      createdAt: Date.now()
+    });
+    setBadge('');
+    await openEditorWithSession(sessionId);
+    return { ok: true, sessionId };
+  } catch (err) {
+    setBadge('');
+    return { ok: false, error: err?.message || 'Region capture failed.' };
+  }
+}
+
+async function startElementPick() {
+  const tab = await getActiveTab();
+  await ensureContentScript(tab.id);
+  await chrome.tabs.sendMessage(tab.id, { type: 'SNAP_START_ELEMENT_PICK' });
+  return { ok: true };
+}
+
+async function handleElementCapture(info, senderTab) {
+  if (state.capturing) return { ok: false, error: 'A capture is already in progress.' };
+  const settings = await SnapStorage.getSettings();
+  const scrollDelay = Math.max(250, Number(settings.scrollDelay) || 480);
+  const tab = senderTab || (await getActiveTab());
+
+  state.capturing = true;
+  state.cancelled = false;
+  setBadge('...');
+
+  try {
+    const prep = await chrome.tabs.sendMessage(tab.id, {
+      type: 'SNAP_EL_PREPARE',
+      hideScrollbars: settings.hideScrollbars
+    });
+    if (!prep || !prep.ok) throw new Error(prep?.error || 'Could not prepare scrollable container.');
+
+    const { rect, scrollHeight, clientHeight, dpr } = prep;
+    const maxScroll = Math.max(0, scrollHeight - clientHeight);
+    const stops = [];
+    if (maxScroll === 0) {
+      stops.push(0);
+    } else {
+      for (let y = 0; y < maxScroll; y += clientHeight) stops.push(y);
+      stops.push(maxScroll);
+    }
+
+    const tiles = [];
+    for (let i = 0; i < stops.length; i++) {
+      if (state.cancelled) throw new Error('CANCELLED');
+      const targetY = stops[i];
+      const pct = Math.round((i / stops.length) * 90) + 5;
+      setBadge(`${i + 1}/${stops.length}`);
+
+      await chrome.tabs.sendMessage(tab.id, {
+        type: 'SNAP_PILL_UPDATE',
+        text: `Capturing chat ${i + 1} / ${stops.length}`
+      }).catch(() => {});
+
+      const resp = await chrome.tabs.sendMessage(tab.id, { type: 'SNAP_EL_SCROLL_TO', y: targetY });
+      await sleep(i === 0 ? 280 : Math.max(scrollDelay, 480));
+      if (state.cancelled) throw new Error('CANCELLED');
+
+      await chrome.tabs.sendMessage(tab.id, { type: 'SNAP_PILL_VISIBLE', visible: false }).catch(() => {});
+      await sleep(30);
+      const dataUrl = await captureTabSafe(tab.windowId);
+      await chrome.tabs.sendMessage(tab.id, { type: 'SNAP_PILL_VISIBLE', visible: true }).catch(() => {});
+
+      tiles.push({ dataUrl, y: resp?.actualY ?? targetY });
+      broadcast({
+        type: 'SNAP_PROGRESS',
+        progress: Math.min(95, pct + Math.round(90 / stops.length)),
+        label: `Snapped chat ${i + 1} of ${stops.length}`,
+        current: i + 1,
+        total: stops.length,
+        preview: dataUrl
+      });
+    }
+
+    await chrome.tabs.sendMessage(tab.id, { type: 'SNAP_EL_CLEANUP' }).catch(() => {});
+
+    const sessionId = `sess_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    await SnapStorage.saveTempSession({
+      id: sessionId,
+      mode: 'element',
+      title: `${tab.title || 'Page'} - Chat`,
+      url: settings.savePageUrl ? (tab.url || '') : '',
+      elementRect: rect,
+      totalHeight: scrollHeight,
+      clientHeight,
+      viewportWidth: info?.viewportWidth || 0,
+      viewportHeight: info?.viewportHeight || 0,
+      dpr: dpr || 1,
+      tiles,
+      createdAt: Date.now()
+    });
+
+    setBadge('');
+    broadcast({ type: 'SNAP_DONE', sessionId });
+    await openEditorWithSession(sessionId);
+    return { ok: true, sessionId };
+  } catch (err) {
+    await chrome.tabs.sendMessage(tab.id, { type: 'SNAP_EL_CLEANUP' }).catch(() => {});
+    setBadge('');
+    if (err?.message === 'CANCELLED') {
+      broadcast({ type: 'SNAP_CANCELLED' });
+      return { ok: false, cancelled: true };
+    }
+    broadcast({ type: 'SNAP_ERROR', error: err?.message || 'Chat capture failed.' });
+    return { ok: false, error: err?.message || 'Chat capture failed.' };
+  } finally {
+    state.capturing = false;
+    state.cancelled = false;
+  }
+}
+
+async function startColorPick() {
+  const tab = await getActiveTab();
+  const dataUrl = await captureTabSafe(tab.windowId);
+  await ensureContentScript(tab.id);
+  await chrome.tabs.sendMessage(tab.id, {
+    type: 'SNAP_START_COLOR_PICK',
+    dataUrl,
+    sourceUrl: tab.url || ''
+  });
+  return { ok: true };
+}
+
+chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  if (!msg || !msg.type) return false;
+
+  if (msg.type === 'SNAP_GET_STATE') {
+    sendResponse({ ...state });
+    return false;
+  }
+
+  if (msg.type === 'SNAP_CANCEL') {
+    state.cancelled = true;
+    sendResponse({ ok: true });
+    return false;
+  }
+
+  if (msg.type === 'SNAP_FULL_PAGE') {
+    handleFullPageCapture(msg.options || {}).then(sendResponse);
+    return true;
+  }
+
+  if (msg.type === 'SNAP_VISIBLE') {
+    handleVisibleCapture().then(sendResponse);
+    return true;
+  }
+
+  if (msg.type === 'SNAP_REGION_START') {
+    startRegionSelect().then(sendResponse).catch((e) => sendResponse({ ok: false, error: e.message }));
+    return true;
+  }
+
+  if (msg.type === 'SNAP_REGION_SELECTED') {
+    finalizeRegionCapture(msg.rect, sender.tab).then(sendResponse);
+    return true;
+  }
+
+  if (msg.type === 'SNAP_ELEMENT_PICK_START') {
+    startElementPick().then(sendResponse).catch((e) => sendResponse({ ok: false, error: e.message }));
+    return true;
+  }
+
+  if (msg.type === 'SNAP_ELEMENT_SELECTED') {
+    handleElementCapture(msg.info, sender.tab).then(sendResponse);
+    return true;
+  }
+
+  if (msg.type === 'SNAP_COLOR_PICK_START') {
+    startColorPick().then(sendResponse).catch((e) => sendResponse({ ok: false, error: e.message }));
+    return true;
+  }
+
+  if (msg.type === 'SNAP_COLOR_PICKED') {
+    SnapStorage.addColorEntry({
+      hex: msg.hex,
+      rgb: msg.rgb,
+      url: msg.url || ''
+    }).then((rec) => sendResponse({ ok: true, rec })).catch((e) => sendResponse({ ok: false, error: e.message }));
+    return true;
+  }
+
+  return false;
+});
+
+chrome.commands.onCommand.addListener((command) => {
+  if (command === 'capture-full-page') {
+    handleFullPageCapture();
+  } else if (command === 'capture-visible') {
+    handleVisibleCapture();
+  } else if (command === 'capture-region') {
+    startRegionSelect().catch(() => {});
+  }
+});
