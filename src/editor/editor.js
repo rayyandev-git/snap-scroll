@@ -221,7 +221,7 @@
     if (view === 'history') renderHistory($('historySearch')?.value || '');
     if (view === 'compress') renderCompressList();
     if (view === 'focus') {
-      refreshFocusDashboard();
+      refreshFocusDashboard(true);
       startFocusPolling();
     } else {
       stopFocusPolling();
@@ -3784,11 +3784,66 @@
   // =========================
   const FOCUS_RING_CIRC = 2 * Math.PI * 46; // 289.03
   let focusPollTimer = null;
+  let focusClockTimer = null;
+  let focusDotTween = null;
+  let focusLiveBaseSec = 0;
+  let focusLiveSyncTs = Date.now();
+  let focusLiveEnabled = true;
 
-  async function refreshFocusDashboard() {
+  function formatFocusClock(totalSec) {
+    const s = Math.max(0, Math.floor(totalSec || 0));
+    const hrs = Math.floor(s / 3600);
+    const mins = Math.floor((s % 3600) / 60);
+    const secs = s % 60;
+    const pad = (n) => String(n).padStart(2, '0');
+    return `${pad(hrs)}:${pad(mins)}:${pad(secs)}`;
+  }
+
+  function updateFocusLiveClock() {
+    const timerEl = $('focusLiveTimer');
+    const pillEl = $('focusLivePill');
+    const stateEl = $('focusLiveState');
+    const dotEl = $('focusLiveDot');
+    if (!timerEl || !pillEl || !stateEl) return;
+    const elapsed = focusLiveEnabled ? Math.max(0, Math.floor((Date.now() - focusLiveSyncTs) / 1000)) : 0;
+    timerEl.textContent = formatFocusClock(focusLiveBaseSec + elapsed);
+    pillEl.classList.toggle('paused', !focusLiveEnabled);
+    stateEl.textContent = focusLiveEnabled ? 'Live' : 'Paused';
+    if (focusLiveEnabled) {
+      if (!focusDotTween && dotEl) {
+        focusDotTween = gsap.to(dotEl, { opacity: 0.35, duration: 0.85, repeat: -1, yoyo: true, ease: 'sine.inOut' });
+      }
+    } else if (focusDotTween) {
+      focusDotTween.kill();
+      focusDotTween = null;
+      if (dotEl) gsap.set(dotEl, { opacity: 1 });
+    }
+  }
+
+  function pingFocusTick() {
+    return new Promise((resolve) => {
+      try {
+        chrome.runtime.sendMessage({ type: 'FOCUS_FORCE_TICK' }, () => {
+          void chrome.runtime.lastError;
+          resolve();
+        });
+      } catch {
+        resolve();
+      }
+    });
+  }
+
+  async function refreshFocusDashboard(forceTick = false) {
     if (typeof SnapFocus === 'undefined') return;
+    if (forceTick) await pingFocusTick();
     const [cfg, day] = await Promise.all([SnapFocus.getConfig(), SnapFocus.getDayData()]);
     const { score, grade, cls } = SnapFocus.computeScore(day);
+
+    // Sync live HH:MM:SS timer
+    focusLiveBaseSec = (day.productiveSec || 0) + (day.neutralSec || 0) + (day.distractionSec || 0);
+    focusLiveSyncTs = Date.now();
+    focusLiveEnabled = !!cfg.enabled;
+    updateFocusLiveClock();
 
     // Hero Score Ring (GSAP animated)
     const ring = $('focusRingFg');
@@ -3914,15 +3969,26 @@
 
   function startFocusPolling() {
     stopFocusPolling();
+    focusClockTimer = setInterval(() => {
+      if (currentView === 'focus') updateFocusLiveClock();
+    }, 1000);
     focusPollTimer = setInterval(() => {
-      if (currentView === 'focus') refreshFocusDashboard();
+      if (currentView === 'focus') refreshFocusDashboard(true);
     }, 5000);
   }
 
   function stopFocusPolling() {
+    if (focusClockTimer) {
+      clearInterval(focusClockTimer);
+      focusClockTimer = null;
+    }
     if (focusPollTimer) {
       clearInterval(focusPollTimer);
       focusPollTimer = null;
+    }
+    if (focusDotTween) {
+      focusDotTween.kill();
+      focusDotTween = null;
     }
   }
 
@@ -3931,7 +3997,7 @@
     $('focusToggleBtn').addEventListener('click', async () => {
       const cfg = await SnapFocus.getConfig();
       await SnapFocus.saveConfig({ enabled: !cfg.enabled });
-      refreshFocusDashboard();
+      refreshFocusDashboard(!cfg.enabled);
       showToast(!cfg.enabled ? 'Focus tracking resumed' : 'Focus tracking paused');
     });
     document.querySelectorAll('#focusScopeSeg .scope-btn').forEach((btn) => {
@@ -3950,7 +4016,7 @@
       });
     });
     $('focusRefreshBtn').addEventListener('click', () => {
-      refreshFocusDashboard();
+      refreshFocusDashboard(true);
       showToast('Focus stats refreshed');
     });
     $('focusResetBtn').addEventListener('click', async () => {

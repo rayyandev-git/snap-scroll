@@ -657,8 +657,8 @@ async function recordFocusTick() {
   await SnapFocus.saveDayData(day);
 }
 
-// Run lightweight alarm every 15s (battery & low-end friendly)
-chrome.alarms.create('snapFocusTick', { periodInMinutes: 0.25 });
+// Run lightweight alarm every 30s (MV3 minimum for reliable background wakes)
+chrome.alarms.create('snapFocusTick', { periodInMinutes: 0.5 });
 chrome.alarms.onAlarm.addListener((alarm) => {
   if (alarm.name === 'snapFocusTick') {
     recordFocusTick().catch(() => {});
@@ -668,6 +668,13 @@ chrome.alarms.onAlarm.addListener((alarm) => {
 // Listen for instant YouTube / Reels events from focus-monitor.js
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   if (!msg?.type || !msg.type.startsWith('FOCUS_')) return false;
+
+  if (msg.type === 'FOCUS_FORCE_TICK') {
+    recordFocusTick()
+      .then(() => sendResponse({ ok: true }))
+      .catch(() => sendResponse({ ok: false }));
+    return true;
+  }
 
   (async () => {
     const cfg = await SnapFocus.getConfig();
