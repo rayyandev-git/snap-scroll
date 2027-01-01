@@ -37,3 +37,10 @@ A fast, privacy-first Chrome Extension (Manifest V3) built as an open, local alt
   Then go to `chrome://extensions/` and click **Reload (↻)** on SnapScroll.
 - **If you downloaded a ZIP:**
   Open **Settings → Updates & Version → Check for Updates** inside SnapScroll. When a newer release is available, download the ZIP, replace the folder contents, and click **Reload (↻)** in `chrome://extensions/`.
+
+## Customizing Safely (Developers & AI Agents)
+- If you customize SnapScroll with **Antigravity, Claude Code, Codex, Cursor**, or by hand, read **[AGENTS.md](AGENTS.md)** first!
+- Work on your own branch (`git checkout -b my-custom`) so future updates can be merged with `git fetch upstream && git merge upstream/main` without losing your customizations.
+- If an upstream update includes a feature you already built yourself, merge selectively: keep the cleaner version of that one feature (removing duplicates) and accept all other new upstream features.
+- User settings (`chrome.storage.local`) and local history (`IndexedDB`) are merge-safe and preserved across updates.
+- Follow **SemVer** for releases (`v1.0.x` patch fixes, `v1.x.0` minor features, `v2.0.0` breaking changes).
