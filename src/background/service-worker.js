@@ -670,6 +670,7 @@ async function recordFocusTick() {
   focusRuntime.curSessionSec += deltaSec;
 
   if (cat === 'productive') day.productiveSec = (day.productiveSec || 0) + deltaSec;
+  else if (cat === 'music') day.musicSec = (day.musicSec || 0) + deltaSec;
   else if (cat === 'distraction') day.distractionSec = (day.distractionSec || 0) + deltaSec;
   else day.neutralSec = (day.neutralSec || 0) + deltaSec;
 
@@ -726,6 +727,37 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     }
     const day = await SnapFocus.getDayData();
     day.seenReelIds = Array.isArray(day.seenReelIds) ? day.seenReelIds : [];
+    day.reelLogs = Array.isArray(day.reelLogs) ? day.reelLogs : [];
+
+    const ensureReelEntry = (id, platform, caption = '', durationSec = 0) => {
+      let entry = day.reelLogs.find((r) => r.id === id);
+      if (!entry) {
+        const cat = SnapFocus.classifyMediaContent({ title: caption, caption, kind: 'short' });
+        entry = {
+          id,
+          platform: platform || 'instagram',
+          caption: (caption || '').slice(0, 140),
+          watchedSec: 0,
+          durationSec: durationSec || 0,
+          replays: 0,
+          firstSeenTs: Date.now(),
+          lastSeenTs: Date.now(),
+          category: cat
+        };
+        entry.rating = SnapFocus.rateReelEntry(entry);
+        day.reelLogs.unshift(entry);
+        day.reelLogs = day.reelLogs.slice(0, 60);
+      } else {
+        if (caption && !entry.caption) {
+          entry.caption = caption.slice(0, 140);
+          entry.category = SnapFocus.classifyMediaContent({ title: caption, caption, kind: 'short' });
+        }
+        if (durationSec > 0) entry.durationSec = durationSec;
+        entry.lastSeenTs = Date.now();
+        entry.rating = SnapFocus.rateReelEntry(entry);
+      }
+      return entry;
+    };
 
     if (msg.type === 'FOCUS_REEL_SCROLLED') {
       const id = String(msg.id || '').slice(0, 80);
@@ -735,8 +767,9 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
           if (day.seenReelIds.length > 500) day.seenReelIds = day.seenReelIds.slice(-500);
         }
         day.reelsCount = (day.reelsCount || 0) + 1;
-        await SnapFocus.saveDayData(day);
       }
+      if (id) ensureReelEntry(id, msg.platform || 'instagram', msg.caption || '', msg.durationSec || 0);
+      await SnapFocus.saveDayData(day);
       sendResponse({
         ok: true,
         enabled: true,
@@ -752,14 +785,35 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
           if (day.seenReelIds.length > 500) day.seenReelIds = day.seenReelIds.slice(-500);
         }
         day.shortsCount = (day.shortsCount || 0) + 1;
-        await SnapFocus.saveDayData(day);
       }
+      if (id) ensureReelEntry(id, 'youtube', msg.caption || '', msg.durationSec || 0);
+      await SnapFocus.saveDayData(day);
       sendResponse({
         ok: true,
         enabled: true,
         count: (day.reelsCount || 0) + (day.shortsCount || 0),
         limit: cfg.reelsDailyLimit || 20
       });
+      return;
+    } else if (msg.type === 'FOCUS_REEL_REPLAY') {
+      const id = String(msg.id || '').slice(0, 80);
+      if (id) {
+        const entry = ensureReelEntry(id, msg.platform || 'instagram', msg.caption || '', msg.durationSec || 0);
+        entry.replays = (entry.replays || 0) + 1;
+        entry.rating = SnapFocus.rateReelEntry(entry);
+        await SnapFocus.saveDayData(day);
+      }
+      sendResponse({ ok: true });
+      return;
+    } else if (msg.type === 'FOCUS_REEL_WATCH_TICK') {
+      const id = String(msg.id || '').slice(0, 80);
+      if (id) {
+        const entry = ensureReelEntry(id, msg.platform || 'instagram', msg.caption || '', msg.durationSec || 0);
+        entry.watchedSec = (entry.watchedSec || 0) + Math.min(12, Math.max(1, msg.watchedDelta || 5));
+        entry.rating = SnapFocus.rateReelEntry(entry);
+        await SnapFocus.saveDayData(day);
+      }
+      sendResponse({ ok: true });
       return;
     } else if (msg.type === 'FOCUS_YT_TICK') {
       day.youtubeLogs = day.youtubeLogs || [];
@@ -768,10 +822,17 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         item = {
           id: msg.id,
           title: msg.title || 'YouTube Video',
+          channel: msg.channel || '',
+          caption: (msg.caption || '').slice(0, 160),
           kind: msg.kind || 'long',
           watchedSec: 0,
           durationSec: msg.durationSec || 0,
-          category: SnapFocus.classifyYouTubeTitle(msg.title || '', msg.kind || 'long'),
+          category: SnapFocus.classifyMediaContent({
+            title: msg.title || '',
+            channel: msg.channel || '',
+            caption: msg.caption || '',
+            kind: msg.kind || 'long'
+          }),
           ts: Date.now()
         };
         day.youtubeLogs.unshift(item);
@@ -780,6 +841,8 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       item.watchedSec = Math.min(item.durationSec || 99999, (item.watchedSec || 0) + (msg.watchedDelta || 5));
       if (msg.durationSec > 0) item.durationSec = msg.durationSec;
       if (msg.title) item.title = msg.title;
+      if (msg.channel) item.channel = msg.channel;
+      if (msg.caption && !item.caption) item.caption = msg.caption.slice(0, 160);
       item.ts = Date.now();
       await SnapFocus.saveDayData(day);
     }

@@ -16,11 +16,17 @@
   const host = location.hostname.replace(/^www\./, '');
   const isYouTube = host.includes('youtube.com');
   const isInstagram = host.includes('instagram.com');
+  const isFacebook = host.includes('facebook.com');
   const isTikTok = host.includes('tiktok.com');
 
   const seenReels = new Set();
   let lastYtKey = '';
   let lastYtSent = 0;
+  let activeReelKey = '';
+  let activeReelPlatform = '';
+  let activeVideoEl = null;
+  let activeVideoLastTime = 0;
+  let activeReelLastSent = Date.now();
 
   // Floating Cartoon Counter Pill state (Shadow DOM isolated, ~2 KB, zero video files!)
   let pillDismissed = false;
@@ -77,9 +83,121 @@
     return m ? m[1] : '';
   }
 
+  function extractFacebookReelId(pathname, search = '') {
+    const m = String(pathname || '').match(/\/reels?\/([A-Za-z0-9_-]{5,32})(?:\/|$)/);
+    if (m) return m[1];
+    if (pathname.startsWith('/watch')) {
+      const v = new URLSearchParams(search || location.search).get('v');
+      if (v) return v;
+    }
+    return '';
+  }
+
+  function grabActiveCaptionSnippet() {
+    try {
+      if (isYouTube) {
+        const cc = Array.from(document.querySelectorAll('.ytp-caption-segment')).map((e) => e.textContent.trim()).join(' ').trim();
+        if (cc) return cc.slice(0, 180);
+        const desc = document.querySelector('#description-inline-expander, ytd-text-inline-expander')?.textContent || '';
+        return desc.replace(/\s+/g, ' ').trim().slice(0, 180);
+      }
+      if (isInstagram || isFacebook) {
+        const h1 = document.querySelector('article h1, [role="main"] h1, span[dir="auto"]')?.textContent || '';
+        return h1.replace(/\s+/g, ' ').trim().slice(0, 180);
+      }
+      if (isTikTok) {
+        const t = document.querySelector('[data-e2e="browse-video-desc"], [data-e2e="video-desc"]')?.textContent || '';
+        return t.replace(/\s+/g, ' ').trim().slice(0, 180);
+      }
+    } catch {}
+    return '';
+  }
+
+  function grabYouTubeChannel() {
+    try {
+      const el = document.querySelector('ytd-channel-name #text, ytd-video-owner-renderer #channel-name a');
+      return (el?.textContent || '').trim().slice(0, 80);
+    } catch {
+      return '';
+    }
+  }
+
+  function bindReplayWatcher(reelKey, platform) {
+    activeReelKey = reelKey;
+    activeReelPlatform = platform;
+    activeReelLastSent = Date.now();
+    const videos = Array.from(document.querySelectorAll('video'));
+    // Pick the largest visible video element
+    const vid = videos
+      .map((v) => ({ v, r: v.getBoundingClientRect() }))
+      .filter(({ r }) => r.width > 120 && r.height > 120)
+      .sort((a, b) => (b.r.width * b.r.height) - (a.r.width * a.r.height))[0]?.v || videos[0] || null;
+    if (!vid || vid === activeVideoEl) return;
+    if (activeVideoEl) {
+      activeVideoEl.removeEventListener('timeupdate', onVideoTimeUpdate);
+      activeVideoEl.removeEventListener('ended', onVideoEnded);
+    }
+    activeVideoEl = vid;
+    activeVideoLastTime = vid.currentTime || 0;
+    vid.addEventListener('timeupdate', onVideoTimeUpdate);
+    vid.addEventListener('ended', onVideoEnded);
+  }
+
+  let lastTimeCheckTs = 0;
+  function onVideoTimeUpdate() {
+    if (!activeVideoEl || !activeReelKey) return;
+    const now = Date.now();
+    if (now - lastTimeCheckTs < 900) return;
+    lastTimeCheckTs = now;
+    const cur = activeVideoEl.currentTime || 0;
+    const dur = activeVideoEl.duration || 0;
+    // Detect Reel/Short loop: jumped from near end back to beginning
+    if (dur > 2 && activeVideoLastTime > Math.max(2, dur * 0.72) && cur < 1.5) {
+      send({
+        type: 'FOCUS_REEL_REPLAY',
+        id: activeReelKey,
+        platform: activeReelPlatform,
+        durationSec: Math.round(dur),
+        caption: grabActiveCaptionSnippet()
+      });
+    }
+    activeVideoLastTime = cur;
+  }
+
+  function onVideoEnded() {
+    if (!activeReelKey || !activeVideoEl) return;
+    send({
+      type: 'FOCUS_REEL_REPLAY',
+      id: activeReelKey,
+      platform: activeReelPlatform,
+      durationSec: Math.round(activeVideoEl.duration || 0),
+      caption: grabActiveCaptionSnippet()
+    });
+  }
+
+  function sendReelWatchTick() {
+    if (!activeReelKey || !activeVideoEl || document.hidden) return;
+    if (activeVideoEl.paused || activeVideoEl.readyState < 2) {
+      activeReelLastSent = Date.now();
+      return;
+    }
+    const now = Date.now();
+    const delta = Math.min(10, Math.max(1, Math.round((now - activeReelLastSent) / 1000)));
+    activeReelLastSent = now;
+    send({
+      type: 'FOCUS_REEL_WATCH_TICK',
+      id: activeReelKey,
+      platform: activeReelPlatform,
+      watchedDelta: delta,
+      durationSec: Math.round(activeVideoEl.duration || 0),
+      caption: grabActiveCaptionSnippet()
+    });
+  }
+
   function isShortFeedPage() {
     const p = location.pathname;
     if (isInstagram && (p.startsWith('/reels/') || p.startsWith('/reel/') || /\/reels?\//.test(p))) return true;
+    if (isFacebook && (p.startsWith('/reel/') || p.startsWith('/reels/'))) return true;
     if (isYouTube && p.startsWith('/shorts/')) return true;
     if (isTikTok && (p.includes('/video/') || p === '/' || p.startsWith('/foryou'))) return true;
     return false;
@@ -315,9 +433,12 @@
 
     if (path.startsWith('/shorts/')) {
       const sid = path.split('/shorts/')[1]?.split(/[?/]/)[0] || '';
-      if (sid && !seenReels.has(`yt_${sid}`)) {
-        seenReels.add(`yt_${sid}`);
-        send({ type: 'FOCUS_SHORT_SCROLLED', id: `yt_${sid}` }).then((res) => {
+      const rKey = `yt_${sid}`;
+      const cap = grabActiveCaptionSnippet();
+      if (sid) bindReplayWatcher(rKey, 'youtube');
+      if (sid && !seenReels.has(rKey)) {
+        seenReels.add(rKey);
+        send({ type: 'FOCUS_SHORT_SCROLLED', id: rKey, platform: 'youtube', caption: cap, durationSec: Math.round(video.duration || 0) }).then((res) => {
           if (res && typeof res.count === 'number') {
             pillState.count = res.count;
             pillState.limit = res.limit || 20;
@@ -336,6 +457,8 @@
           id: sid || path,
           kind: 'short',
           title: (titleEl?.textContent || document.title || 'YouTube Short').replace(/ - YouTube$/i, '').trim().slice(0, 110),
+          channel: grabYouTubeChannel(),
+          caption: cap,
           watchedDelta: 5,
           durationSec: Math.round(video.duration || 0)
         });
@@ -363,6 +486,8 @@
           id: vid,
           kind: 'long',
           title,
+          channel: grabYouTubeChannel(),
+          caption: grabActiveCaptionSnippet(),
           watchedDelta: delta,
           durationSec: Math.round(video.duration || 0)
         });
@@ -372,19 +497,20 @@
     }
   }
 
-  // ---- Instagram / TikTok Accurate URL-Based Reel Scroll Counter ----
+  // ---- Instagram / Facebook / TikTok Accurate URL-Based Reel Scroll Counter ----
   function checkReels() {
-    if ((!isInstagram && !isTikTok) || document.hidden) return;
+    if ((!isInstagram && !isFacebook && !isTikTok) || document.hidden) return;
     const path = location.pathname;
 
     if (isInstagram) {
       const rid = extractInstagramReelId(path);
       if (rid) {
         const key = `ig_${rid}`;
+        bindReplayWatcher(key, 'instagram');
         if (!seenReels.has(key)) {
           seenReels.add(key);
           pillState.lastId = rid;
-          send({ type: 'FOCUS_REEL_SCROLLED', id: key, site: 'instagram.com' }).then((res) => {
+          send({ type: 'FOCUS_REEL_SCROLLED', id: key, platform: 'instagram', site: 'instagram.com', caption: grabActiveCaptionSnippet() }).then((res) => {
             if (res && typeof res.count === 'number') {
               pillState.count = res.count;
               pillState.limit = res.limit || 20;
@@ -398,7 +524,32 @@
         }
         return;
       }
-      // Hide pill when leaving /reels/ pages back to profile/messages/home
+      updatePill(false);
+      return;
+    }
+
+    if (isFacebook) {
+      const rid = extractFacebookReelId(path, location.search);
+      if (rid) {
+        const key = `fb_${rid}`;
+        bindReplayWatcher(key, 'facebook');
+        if (!seenReels.has(key)) {
+          seenReels.add(key);
+          pillState.lastId = rid;
+          send({ type: 'FOCUS_REEL_SCROLLED', id: key, platform: 'facebook', site: 'facebook.com', caption: grabActiveCaptionSnippet() }).then((res) => {
+            if (res && typeof res.count === 'number') {
+              pillState.count = res.count;
+              pillState.limit = res.limit || 20;
+              updatePill(true);
+            } else {
+              syncReelStatus(true);
+            }
+          });
+        } else {
+          updatePill(false);
+        }
+        return;
+      }
       updatePill(false);
       return;
     }
@@ -406,9 +557,10 @@
     if (isTikTok) {
       const m = path.match(/\/video\/(\d+)/);
       const tid = m ? `tt_${m[1]}` : (isShortFeedPage() ? `tt_${path}_${Math.round(window.scrollY / 500)}` : '');
+      if (tid) bindReplayWatcher(tid.slice(0, 60), 'tiktok');
       if (tid && !seenReels.has(tid)) {
         seenReels.add(tid);
-        send({ type: 'FOCUS_REEL_SCROLLED', id: tid.slice(0, 60), site: 'tiktok.com' }).then((res) => {
+        send({ type: 'FOCUS_REEL_SCROLLED', id: tid.slice(0, 60), platform: 'tiktok', site: 'tiktok.com', caption: grabActiveCaptionSnippet() }).then((res) => {
           if (res && typeof res.count === 'number') {
             pillState.count = res.count;
             pillState.limit = res.limit || 20;
@@ -439,12 +591,13 @@
     syncReelStatus(false);
   }
   if (isYouTube) checkYouTube();
-  if (isInstagram || isTikTok) checkReels();
+  if (isInstagram || isFacebook || isTikTok) checkReels();
 
   // Lightweight 5-second interval (near-0% CPU)
   setInterval(() => {
     if (isYouTube) checkYouTube();
-    if (isInstagram || isTikTok) checkReels();
+    if (isInstagram || isFacebook || isTikTok) checkReels();
+    sendReelWatchTick();
   }, 5000);
 
   // Instant SPA URL change detector for Reels/Shorts swipes (exact URL ID tracking!)
@@ -453,7 +606,7 @@
     if (location.href !== prevHref) {
       prevHref = location.href;
       if (isYouTube) checkYouTube();
-      if (isInstagram || isTikTok) checkReels();
+      if (isInstagram || isFacebook || isTikTok) checkReels();
     }
   }, 800);
 })();

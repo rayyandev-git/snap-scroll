@@ -583,12 +583,14 @@
               <div class="focus-dist-bar">
                 <div class="fd-seg prod" id="fdProd"></div>
                 <div class="fd-seg neut" id="fdNeut"></div>
+                <div class="fd-seg music" id="fdMusic"></div>
                 <div class="fd-seg dist" id="fdDist"></div>
               </div>
               <div class="focus-dist-legend">
                 <span><i class="lg-dot prod"></i>Productive <strong id="flProd">0s</strong></span>
                 <span><i class="lg-dot neut"></i>Neutral <strong id="flNeut">0s</strong></span>
-                <span><i class="lg-dot dist"></i>Distracted <strong id="flDist">0s</strong></span>
+                <span><i class="lg-dot music"></i>Music <strong id="flMusic">0s</strong></span>
+                <span><i class="lg-dot dist"></i>Timepass <strong id="flDist">0s</strong></span>
               </div>
             </div>
           </div>
@@ -632,10 +634,46 @@
 
         <!-- 2-Column Calm Bento Grid -->
         <div class="st-split-grid">
-          <section class="st-panel">
-            <h3>YouTube Watch Log (Click pill to re-tag)</h3>
-            <div class="focus-list" id="focusYtList"></div>
-          </section>
+          <div class="focus-left-stack">
+            <!-- Separate YouTube Ranking Card -->
+            <section class="st-panel yt-rank-card">
+              <div class="fpanel-head">
+                <div>
+                  <h3>YouTube Ranking</h3>
+                  <small class="yt-rank-sub">Music &amp; songs count as non-productive</small>
+                </div>
+                <div class="yt-rank-score-pill ok" id="ytRankPill">
+                  <strong id="ytRankScore">100</strong>
+                  <span id="ytRankGrade">Ready</span>
+                </div>
+              </div>
+              <div class="focus-dist-bar yt-bar">
+                <div class="fd-seg prod" id="ytSegProd"></div>
+                <div class="fd-seg neut" id="ytSegNeut"></div>
+                <div class="fd-seg music" id="ytSegMusic"></div>
+                <div class="fd-seg dist" id="ytSegDist"></div>
+              </div>
+              <div class="focus-dist-legend">
+                <span><i class="lg-dot prod"></i>Edu <strong id="ytLegProd">0s</strong></span>
+                <span><i class="lg-dot neut"></i>Neutral <strong id="ytLegNeut">0s</strong></span>
+                <span><i class="lg-dot music"></i>Music <strong id="ytLegMusic">0s</strong></span>
+                <span><i class="lg-dot dist"></i>Timepass <strong id="ytLegDist">0s</strong></span>
+              </div>
+            </section>
+
+            <!-- Tabbed Watch Log: YouTube | Reels & Loops -->
+            <section class="st-panel">
+              <div class="fpanel-head">
+                <div class="scope-seg" id="focusLogTabs">
+                  <button class="scope-btn active" data-logtab="yt">YouTube Log</button>
+                  <button class="scope-btn" data-logtab="reels">Reels &amp; Loops</button>
+                </div>
+                <small class="yt-rank-sub" id="focusLogHint">Click pill to re-tag</small>
+              </div>
+              <div class="focus-list" id="focusYtList"></div>
+              <div class="focus-list" id="focusReelsList" style="display:none"></div>
+            </section>
+          </div>
 
           <div class="focus-right-stack">
             <section class="st-panel">

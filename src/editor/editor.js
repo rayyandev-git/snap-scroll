@@ -3855,17 +3855,37 @@
     if ($('focusScoreVal')) $('focusScoreVal').textContent = String(score);
     if ($('focusGradeVal')) $('focusGradeVal').textContent = grade;
 
-    // Distribution Bar
+    // Distribution Bar (Music counts as non-productive!)
     const p = day.productiveSec || 0;
     const n = day.neutralSec || 0;
+    const m = day.musicSec || 0;
     const d = day.distractionSec || 0;
-    const tot = Math.max(1, p + n + d);
+    const tot = Math.max(1, p + n + m + d);
     gsap.to($('fdProd'), { width: `${(p / tot) * 100}%`, duration: 0.4, ease: 'power2.out' });
     gsap.to($('fdNeut'), { width: `${(n / tot) * 100}%`, duration: 0.4, ease: 'power2.out' });
+    if ($('fdMusic')) gsap.to($('fdMusic'), { width: `${(m / tot) * 100}%`, duration: 0.4, ease: 'power2.out' });
     gsap.to($('fdDist'), { width: `${(d / tot) * 100}%`, duration: 0.4, ease: 'power2.out' });
     $('flProd').textContent = SnapFocus.formatDuration(p);
     $('flNeut').textContent = SnapFocus.formatDuration(n);
+    if ($('flMusic')) $('flMusic').textContent = SnapFocus.formatDuration(m);
     $('flDist').textContent = SnapFocus.formatDuration(d);
+
+    // Separate YouTube Ranking Card
+    if (typeof SnapFocus.computeYouTubeRanking === 'function' && $('ytRankScore')) {
+      const ytR = SnapFocus.computeYouTubeRanking(day);
+      $('ytRankScore').textContent = String(ytR.score);
+      $('ytRankGrade').textContent = ytR.grade;
+      $('ytRankPill').className = `yt-rank-score-pill ${ytR.cls}`;
+      const yTot = Math.max(1, ytR.totalSec);
+      gsap.to($('ytSegProd'), { width: `${(ytR.productiveSec / yTot) * 100}%`, duration: 0.4, ease: 'power2.out' });
+      gsap.to($('ytSegNeut'), { width: `${(ytR.neutralSec / yTot) * 100}%`, duration: 0.4, ease: 'power2.out' });
+      gsap.to($('ytSegMusic'), { width: `${(ytR.musicSec / yTot) * 100}%`, duration: 0.4, ease: 'power2.out' });
+      gsap.to($('ytSegDist'), { width: `${(ytR.distractionSec / yTot) * 100}%`, duration: 0.4, ease: 'power2.out' });
+      $('ytLegProd').textContent = SnapFocus.formatDuration(ytR.productiveSec);
+      $('ytLegNeut').textContent = SnapFocus.formatDuration(ytR.neutralSec);
+      $('ytLegMusic').textContent = SnapFocus.formatDuration(ytR.musicSec);
+      $('ytLegDist').textContent = SnapFocus.formatDuration(ytR.distractionSec);
+    }
 
     // Toggle & Scope State
     $('focusToggleBtn').textContent = cfg.enabled ? 'Tracking ON' : 'Paused';
@@ -3892,7 +3912,7 @@
     const ytShort = ytLogs.length - ytLong;
     $('fYtBreak').textContent = `${ytLong} long • ${ytShort} short`;
 
-    // YouTube Watch Log (1-click category override!)
+    // YouTube Watch Log (1-click category override: productive -> neutral -> music -> distraction)
     const ytEl = $('focusYtList');
     ytEl.innerHTML = '';
     if (ytLogs.length === 0) {
@@ -3900,30 +3920,59 @@
     } else {
       ytLogs.slice(0, 15).forEach((y) => {
         const pct = y.durationSec > 0 ? Math.min(100, Math.round(((y.watchedSec || 0) / y.durationSec) * 100)) : 0;
+        const cat = y.category || 'neutral';
+        const pillLbl = cat === 'distraction' ? 'timepass' : cat;
         const row = document.createElement('div');
         row.className = 'fl-row';
         row.innerHTML = `
           <div class="fl-main">
             <strong title="${y.title || ''}">${y.title || 'YouTube Video'}</strong>
-            <small>${y.kind === 'short' ? 'Short' : 'Long'} • ${SnapFocus.formatDuration(y.watchedSec)}${y.durationSec ? ` / ${SnapFocus.formatDuration(y.durationSec)} (${pct}%)` : ''}</small>
+            <small>${y.kind === 'short' ? 'Short' : 'Long'}${y.channel ? ` • ${y.channel}` : ''} • ${SnapFocus.formatDuration(y.watchedSec)}${y.durationSec ? ` / ${SnapFocus.formatDuration(y.durationSec)} (${pct}%)` : ''}</small>
             ${y.durationSec > 0 ? `<div class="fl-progress"><i style="width:${pct}%"></i></div>` : ''}
           </div>
-          <button class="cat-pill ${y.category || 'neutral'}" title="Click to change category">${y.category || 'neutral'}</button>
+          <button class="cat-pill ${cat}" title="Click to change category">${pillLbl}</button>
         `;
         row.querySelector('.cat-pill').addEventListener('click', async () => {
-          const order = ['productive', 'neutral', 'distraction'];
-          const next = order[(order.indexOf(y.category || 'neutral') + 1) % order.length];
+          const order = ['productive', 'neutral', 'music', 'distraction'];
+          const next = order[(order.indexOf(cat) + 1) % order.length];
           const curDay = await SnapFocus.getDayData();
           const target = (curDay.youtubeLogs || []).find((x) => x.id === y.id);
           if (target) {
             target.category = next;
             await SnapFocus.saveDayData(curDay);
-            refreshFocusDashboard();
-            showToast(`Marked as ${next}`);
+            refreshFocusDashboard(false);
+            showToast(`Marked as ${next === 'distraction' ? 'timepass' : next}`);
           }
         });
         ytEl.appendChild(row);
       });
+    }
+
+    // Reels & Loops Log (IG / FB / TT / YT with replay count & rating!)
+    const reelsEl = $('focusReelsList');
+    if (reelsEl) {
+      const rLogs = day.reelLogs || [];
+      reelsEl.innerHTML = '';
+      if (rLogs.length === 0) {
+        reelsEl.innerHTML = '<div class="fl-empty">No Reels or Shorts tracked yet today.</div>';
+      } else {
+        rLogs.slice(0, 20).forEach((r) => {
+          const pMap = { instagram: ['IG', 'ig'], facebook: ['FB', 'fb'], tiktok: ['TT', 'tt'], youtube: ['YT', 'yt'] };
+          const [pShort, pCls] = pMap[r.platform] || ['RL', ''];
+          const rating = typeof SnapFocus.rateReelEntry === 'function' ? SnapFocus.rateReelEntry(r) : (r.rating || { label: 'Neutral', cls: 'neutral' });
+          const cleanCap = r.caption || r.id.replace(/^(ig|fb|tt|yt)_/, '');
+          const row = document.createElement('div');
+          row.className = 'fl-row';
+          row.innerHTML = `
+            <div class="fl-main">
+              <strong title="${cleanCap}"><span class="plat-badge ${pCls}">${pShort}</span>${cleanCap}</strong>
+              <small>${SnapFocus.formatDuration(r.watchedSec || 0)}${r.durationSec ? ` / ${SnapFocus.formatDuration(r.durationSec)}` : ''} • ↻ ${r.replays || 0}× replay • ${SnapStorage.formatTimeAgo(r.lastSeenTs || r.firstSeenTs || Date.now())}</small>
+            </div>
+            <span class="cat-pill ${rating.cls}">${rating.label}</span>
+          `;
+          reelsEl.appendChild(row);
+        });
+      }
     }
 
     // Boredom & Switch Flow
@@ -4099,6 +4148,15 @@
     $('focusRefreshBtn').addEventListener('click', () => {
       refreshFocusDashboard(true);
       showToast('Focus stats refreshed');
+    });
+    document.querySelectorAll('#focusLogTabs .scope-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const tab = btn.dataset.logtab;
+        document.querySelectorAll('#focusLogTabs .scope-btn').forEach((b) => b.classList.toggle('active', b === btn));
+        if ($('focusYtList')) $('focusYtList').style.display = tab === 'yt' ? '' : 'none';
+        if ($('focusReelsList')) $('focusReelsList').style.display = tab === 'reels' ? '' : 'none';
+        if ($('focusLogHint')) $('focusLogHint').textContent = tab === 'yt' ? 'Click pill to re-tag' : 'Replays & watch time';
+      });
     });
     $('focusResetBtn').addEventListener('click', async () => {
       if (!confirm("Reset today's local Focus stats?")) return;

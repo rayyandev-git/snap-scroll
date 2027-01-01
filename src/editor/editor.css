@@ -2635,6 +2635,7 @@ input[type="number"]::-webkit-outer-spin-button {
 }
 .fd-seg.prod { background: var(--ok); }
 .fd-seg.neut { background: var(--accent); }
+.fd-seg.music { background: #ec4899; }
 .fd-seg.dist { background: var(--danger); }
 
 .focus-dist-legend {
@@ -2654,6 +2655,7 @@ input[type="number"]::-webkit-outer-spin-button {
 }
 .lg-dot.prod { background: var(--ok); }
 .lg-dot.neut { background: var(--accent); }
+.lg-dot.music { background: #ec4899; }
 .lg-dot.dist { background: var(--danger); }
 
 .fh-controls {
@@ -2761,7 +2763,61 @@ input[type="number"]::-webkit-outer-spin-button {
 }
 .cat-pill.productive { background: rgba(16, 185, 129, 0.16); color: var(--ok); }
 .cat-pill.neutral { background: rgba(94, 106, 210, 0.16); color: var(--accent); }
+.cat-pill.music { background: rgba(236, 72, 153, 0.16); color: #db2777; }
 .cat-pill.distraction { background: rgba(239, 68, 68, 0.15); color: var(--danger); }
+
+.focus-left-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+
+.yt-rank-sub {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.yt-rank-score-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 11px;
+  border-radius: 999px;
+  background: rgba(16, 185, 129, 0.14);
+  color: var(--ok);
+  font-size: 11.5px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.yt-rank-score-pill strong {
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+
+.yt-rank-score-pill.mid { background: rgba(245, 158, 11, 0.16); color: #d97706; }
+.yt-rank-score-pill.bad { background: rgba(239, 68, 68, 0.14); color: var(--danger); }
+
+.yt-bar { margin: 8px 0 8px; }
+
+.plat-badge {
+  display: inline-block;
+  padding: 1px 6px;
+  border-radius: 5px;
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  margin-right: 5px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--text-muted);
+  vertical-align: middle;
+}
+.plat-badge.ig { color: #db2777; }
+.plat-badge.fb { color: #2563eb; }
+.plat-badge.yt { color: #dc2626; }
+.plat-badge.tt { color: var(--text); }
 
 .fl-empty {
   color: var(--text-dim);

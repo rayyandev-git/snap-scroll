@@ -6,16 +6,26 @@
 const SnapFocus = (() => {
   const EDU_KEYWORDS = [
     'tutorial', 'course', 'lecture', 'coding', 'programming', 'javascript',
-    'python', 'css', 'html', 'react', 'design', 'figma', 'ui', 'ux',
-    'math', 'physics', 'science', 'history', 'documentary', 'how to',
-    'explained', 'learn', 'guide', 'lesson', 'study', 'excel', 'sql',
-    'business', 'finance', 'productivity', 'podcast', 'interview', 'tips'
+    'typescript', 'python', 'css', 'html', 'react', 'node', 'design', 'figma',
+    'ui', 'ux', 'math', 'physics', 'science', 'history', 'documentary', 'how to',
+    'explained', 'learn', 'guide', 'lesson', 'study', 'excel', 'sql', 'database',
+    'business', 'finance', 'productivity', 'interview', 'tips', 'walkthrough',
+    'deep dive', 'crash course', 'bootcamp', 'algorithm', 'architecture', 'workshop'
+  ];
+
+  const MUSIC_KEYWORDS = [
+    'official video', 'official music', 'music video', 'lyric video', 'lyrics',
+    'song', 'songs', 'audio', 'remix', 'mashup', 'cover song', 'acoustic',
+    'album', 'playlist', 'lo-fi', 'lofi', 'beats', 'mix', 'dj', 'rap', 'hip hop',
+    'pop', 'rock', 'trap', 'phonk', 'soundtrack', 'ost', 'live performance',
+    'concert', 'feat.', 'ft.', 'vevo', 'qawwali', 'nasheed', 'karaoke', 'slowed'
   ];
 
   const DISTRACTION_KEYWORDS = [
-    'prank', 'meme', 'funny', 'compilation', 'roast', 'drama', 'vlog',
-    'reacts', 'reaction', 'trailer', 'song', 'music video', 'highlights',
-    'shorts', 'tiktok', 'fails', 'challenge', 'gossip', 'gaming'
+    'prank', 'meme', 'memes', 'funny', 'compilation', 'roast', 'drama', 'vlog',
+    'reacts', 'reaction', 'trailer', 'highlights', 'shorts', 'tiktok', 'fails',
+    'challenge', 'gossip', 'gaming', 'gameplay', 'stream highlights', 'comedy',
+    'skit', 'exposed', 'tier list', 'unboxing', 'satisfying', 'clips'
   ];
 
   const PRODUCTIVE_DOMAINS = [
@@ -46,7 +56,8 @@ const SnapFocus = (() => {
       scope: 'browser', // 'browser' | 'window'
       targetWindowId: null,
       reelsDailyLimit: 20,
-      customRules: {} // { [host]: 'productive' | 'neutral' | 'distraction' }
+      musicAsNonProductive: true, // Songs/music count as non-productive dopamine consumption
+      customRules: {} // { [host]: 'productive' | 'neutral' | 'music' | 'distraction' }
     };
   }
 
@@ -55,16 +66,18 @@ const SnapFocus = (() => {
       date: dateStr,
       productiveSec: 0,
       neutralSec: 0,
+      musicSec: 0,
       distractionSec: 0,
       chatSec: 0,
       reelsCount: 0,
       shortsCount: 0,
-      seenReelIds: [],   // unique IG/TikTok/YT Short IDs counted today
+      seenReelIds: [],   // unique IG/FB/TikTok/YT Short IDs counted today
+      reelLogs: [],      // [{ id, platform, caption, watchedSec, durationSec, replays, firstSeenTs, lastSeenTs, category, rating }]
       switches: 0,
       activeTabs: 0,
       inactiveTabs: 0,
       domains: {},       // { [host]: { sec, category, title } }
-      youtubeLogs: [],   // [{ id, title, kind: 'long'|'short', watchedSec, durationSec, category, ts }]
+      youtubeLogs: [],   // [{ id, title, channel, caption, kind: 'long'|'short', watchedSec, durationSec, category, ts }]
       transitions: []    // [{ fromDomain, fromTitle, watchedSec, toDomain, ts }]
     };
   }
@@ -82,16 +95,83 @@ const SnapFocus = (() => {
     }
   }
 
-  function classifyYouTubeTitle(title, kind = 'long') {
-    if (kind === 'short') return 'distraction';
-    const t = String(title || '').toLowerCase();
+  function classifyMediaContent({ title = '', channel = '', caption = '', kind = 'long' } = {}) {
+    const text = `${title} ${channel} ${caption}`.toLowerCase();
+    // Music / Songs checked first -> non-productive dopamine bucket
+    for (const kw of MUSIC_KEYWORDS) {
+      if (text.includes(kw)) return 'music';
+    }
+    if (kind === 'short') {
+      // Allow obviously educational shorts to be neutral/productive only if strong match
+      for (const kw of EDU_KEYWORDS) {
+        if (text.includes(kw)) return 'neutral';
+      }
+      return 'distraction';
+    }
     for (const kw of EDU_KEYWORDS) {
-      if (t.includes(kw)) return 'productive';
+      if (text.includes(kw)) return 'productive';
     }
     for (const kw of DISTRACTION_KEYWORDS) {
-      if (t.includes(kw)) return 'distraction';
+      if (text.includes(kw)) return 'distraction';
     }
     return 'neutral';
+  }
+
+  function classifyYouTubeTitle(title, kind = 'long', channel = '', caption = '') {
+    return classifyMediaContent({ title, channel, caption, kind });
+  }
+
+  function rateReelEntry(reel) {
+    const cat = reel.category || 'distraction';
+    const replays = reel.replays || 0;
+    const watched = reel.watchedSec || 0;
+    const dur = reel.durationSec || 0;
+    const ratio = dur > 0 ? watched / dur : 0;
+
+    if (cat === 'productive' && (ratio >= 0.5 || watched >= 15)) {
+      return { label: 'Worth it', cls: 'productive' };
+    }
+    if (replays >= 2 && (cat === 'distraction' || cat === 'music')) {
+      return { label: 'Dopamine Loop', cls: 'distraction' };
+    }
+    if (cat === 'music') {
+      return { label: 'Music Hit', cls: 'music' };
+    }
+    if (replays >= 1) {
+      return { label: `Replayed ${replays}×`, cls: cat === 'neutral' ? 'neutral' : 'distraction' };
+    }
+    if (cat === 'distraction') {
+      return { label: 'Timepass', cls: 'distraction' };
+    }
+    return { label: 'Neutral', cls: 'neutral' };
+  }
+
+  function computeYouTubeRanking(day) {
+    const logs = day.youtubeLogs || [];
+    let productiveSec = 0;
+    let neutralSec = 0;
+    let musicSec = 0;
+    let distractionSec = 0;
+    for (const y of logs) {
+      const s = Math.max(0, y.watchedSec || 0);
+      if (y.category === 'productive') productiveSec += s;
+      else if (y.category === 'music') musicSec += s;
+      else if (y.category === 'distraction') distractionSec += s;
+      else neutralSec += s;
+    }
+    const totalSec = productiveSec + neutralSec + musicSec + distractionSec;
+    if (totalSec < 5) {
+      return { score: 100, grade: 'Ready', cls: 'ok', productiveSec, neutralSec, musicSec, distractionSec, totalSec };
+    }
+    // Music & Distraction both count as non-productive (0.0 weight)
+    const weighted = (productiveSec * 1.0 + neutralSec * 0.6) / totalSec;
+    const score = Math.max(0, Math.min(100, Math.round(weighted * 100)));
+    let grade = 'Learner';
+    let cls = 'ok';
+    if (musicSec > 0 && musicSec >= totalSec * 0.4) { grade = 'Music Heavy'; cls = 'bad'; }
+    else if (score < 45) { grade = 'Timepass'; cls = 'bad'; }
+    else if (score < 72) { grade = 'Mixed'; cls = 'mid'; }
+    return { score, grade, cls, productiveSec, neutralSec, musicSec, distractionSec, totalSec };
   }
 
   function classifyDomain(host, path = '', customRules = null) {
@@ -122,14 +202,17 @@ const SnapFocus = (() => {
   function computeScore(day) {
     const p = day.productiveSec || 0;
     const n = day.neutralSec || 0;
+    const m = day.musicSec || 0;
     const d = day.distractionSec || 0;
-    const total = p + n + d;
+    const total = p + n + m + d;
     if (total < 10) return { score: 100, grade: 'Ready', cls: 'ok' };
 
+    // Music counts as non-productive (0.0 weight), same as distraction
     const weighted = (p * 1.0 + n * 0.62) / total;
     let raw = Math.round(weighted * 100);
-    // Gentle penalties for excessive reels/shorts & rapid distraction switches
-    const reelPenalty = Math.min(20, Math.floor((day.reelsCount + day.shortsCount) * 0.45));
+    // Gentle penalties for excessive reels/shorts, replays & rapid distraction switches
+    const totalReplays = (day.reelLogs || []).reduce((sum, r) => sum + (r.replays || 0), 0);
+    const reelPenalty = Math.min(20, Math.floor((day.reelsCount + day.shortsCount) * 0.45) + Math.floor(totalReplays * 0.4));
     const switchPenalty = Math.min(10, Math.floor((day.transitions?.length || 0) * 0.5));
     const score = Math.max(0, Math.min(100, raw - reelPenalty - switchPenalty));
 
@@ -245,7 +328,10 @@ const SnapFocus = (() => {
     emptyDay,
     cleanHost,
     classifyDomain,
+    classifyMediaContent,
     classifyYouTubeTitle,
+    rateReelEntry,
+    computeYouTubeRanking,
     isChatHost,
     computeScore,
     formatDuration,
