@@ -29,6 +29,8 @@ A fast, privacy-first Chrome Extension (Manifest V3) built as an open, local alt
 4. Select this folder: `SnapScroll`
 5. Pin **SnapScroll** to your toolbar and enjoy private captures!
 
+![How to install SnapScroll in Chrome — Developer mode toggle & Load unpacked guide](docs/install-guide.png)
+
 ## How to Update
 - **If you used `git clone`:**
   ```bash

@@ -88,6 +88,51 @@
     }));
   }
 
+  // Safe download helper: sanitizes illegal Windows/Chrome filename chars & checks lastError (with <a> fallback!)
+  function cleanFileBase(raw, fallback = 'snapscroll') {
+    const cleaned = String(raw || fallback)
+      .replace(/\.[^.]+$/, '')
+      .replace(/[<>:"/\\|?*\x00-\x1F&]+/g, '-')
+      .replace(/\s+/g, '-')
+      .replace(/-+/g, '-')
+      .replace(/^[.-]+|[.-]+$/g, '')
+      .slice(0, 48);
+    return cleaned || fallback;
+  }
+
+  function safeDownload(url, filename) {
+    const safeName = String(filename || 'snapscroll.png')
+      .replace(/[<>:"/\\|?*\x00-\x1F]+/g, '-')
+      .replace(/-+/g, '-');
+
+    const fallbackAnchor = () => {
+      try {
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = safeName;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        showToast(`Saved ${safeName}`);
+      } catch {
+        showToast('Download failed — try right-click Save Image', 'error');
+      }
+    };
+
+    try {
+      chrome.downloads.download({ url, filename: safeName, saveAs: false }, (downloadId) => {
+        if (chrome.runtime.lastError || !downloadId) {
+          console.warn('chrome.downloads failed:', chrome.runtime.lastError?.message);
+          fallbackAnchor();
+        } else {
+          showToast(`Saved ${safeName}`);
+        }
+      });
+    } catch {
+      fallbackAnchor();
+    }
+  }
+
   function showToast(msg, type = 'ok') {
     const t = $('toast');
     t.textContent = msg;
@@ -2581,9 +2626,8 @@
       `;
       card.querySelector('.comp-dl-btn').addEventListener('click', () => {
         if (!item.compUrl) return;
-        const filename = `${item.name.replace(/\.[^.]+$/, '')}-compressed.${ext}`;
-        chrome.downloads.download({ url: item.compUrl, filename, saveAs: false });
-        showToast(`Saved ${filename}`);
+        const filename = `${cleanFileBase(item.name)}-compressed.${ext}`;
+        safeDownload(item.compUrl, filename);
       });
       card.querySelector('.comp-cmp-btn').addEventListener('click', () => openCompareModal(item));
       card.querySelector('.comp-del-btn').addEventListener('click', () => {
@@ -2747,12 +2791,8 @@
       const ext = $('compFormat').value === 'image/webp' ? 'webp' : $('compFormat').value === 'image/jpeg' ? 'jpg' : 'png';
       compItems.forEach((item, idx) => {
         setTimeout(() => {
-          chrome.downloads.download({
-            url: item.compUrl,
-            filename: `${item.name.replace(/\.[^.]+$/, '')}-compressed.${ext}`,
-            saveAs: false
-          });
-        }, idx * 140);
+          safeDownload(item.compUrl, `${cleanFileBase(item.name)}-compressed.${ext}`);
+        }, idx * 180);
       });
       showToast(`Downloading ${compItems.length} compressed files`);
     });
@@ -2907,35 +2947,64 @@
         try {
           let latest = null;
           let downloadUrl = 'https://github.com/rayyandev-git/snap-scroll/releases/latest';
+          let lastErr = '';
 
-          const resp = await fetch('https://api.github.com/repos/rayyandev-git/snap-scroll/releases/latest', {
-            cache: 'no-store'
-          });
-          if (resp.ok) {
-            const data = await resp.json();
-            latest = data.tag_name || data.name;
-            downloadUrl = data.html_url || downloadUrl;
-          } else if (resp.status === 404) {
-            // Fallback to git tags if no published GitHub Release exists yet
-            const tResp = await fetch('https://api.github.com/repos/rayyandev-git/snap-scroll/tags?per_page=10', {
-              cache: 'no-store'
+          // 1) Try published GitHub Releases
+          try {
+            const resp = await fetch('https://api.github.com/repos/rayyandev-git/snap-scroll/releases/latest', {
+              cache: 'no-store',
+              headers: { Accept: 'application/vnd.github+json' }
             });
-            if (tResp.ok) {
-              const tags = await tResp.json();
-              if (Array.isArray(tags) && tags.length > 0) {
-                const best = tags
-                  .map((t) => t.name)
-                  .sort((a, b) => (isNewerVersion(a, b) ? -1 : isNewerVersion(b, a) ? 1 : 0))[0];
-                latest = best;
-                downloadUrl = `https://github.com/rayyandev-git/snap-scroll/archive/refs/tags/${encodeURIComponent(best)}.zip`;
-              }
+            if (resp.ok) {
+              const data = await resp.json();
+              latest = data.tag_name || data.name;
+              downloadUrl = data.html_url || downloadUrl;
+            } else if (resp.status !== 404) {
+              lastErr = `GitHub API HTTP ${resp.status}`;
             }
-          } else {
-            throw new Error(`HTTP ${resp.status}`);
+          } catch (e) {
+            lastErr = e?.message || 'Network error';
+          }
+
+          // 2) Fallback to git tags if no published Release
+          if (!latest) {
+            try {
+              const tResp = await fetch('https://api.github.com/repos/rayyandev-git/snap-scroll/tags?per_page=10', {
+                cache: 'no-store',
+                headers: { Accept: 'application/vnd.github+json' }
+              });
+              if (tResp.ok) {
+                const tags = await tResp.json();
+                if (Array.isArray(tags) && tags.length > 0) {
+                  latest = tags
+                    .map((t) => t.name)
+                    .sort((a, b) => (isNewerVersion(a, b) ? -1 : isNewerVersion(b, a) ? 1 : 0))[0];
+                  downloadUrl = `https://github.com/rayyandev-git/snap-scroll/archive/refs/tags/${encodeURIComponent(latest)}.zip`;
+                }
+              }
+            } catch {}
+          }
+
+          // 3) Rate-limit-free fallback: raw manifest.json on main branch
+          if (!latest) {
+            try {
+              const rResp = await fetch('https://raw.githubusercontent.com/rayyandev-git/snap-scroll/main/manifest.json', {
+                cache: 'no-store'
+              });
+              if (rResp.ok) {
+                const rawManifest = await rResp.json();
+                if (rawManifest?.version) {
+                  latest = `v${rawManifest.version}`;
+                  downloadUrl = 'https://github.com/rayyandev-git/snap-scroll/archive/refs/heads/main.zip';
+                }
+              }
+            } catch (e) {
+              if (!lastErr) lastErr = e?.message || 'Offline';
+            }
           }
 
           if (!latest) {
-            statusEl.textContent = `You're on v${curVer} (no releases or tags yet).`;
+            statusEl.textContent = lastErr ? `Could not check (${lastErr}).` : `You're on v${curVer} (no releases found).`;
             linkEl.href = 'https://github.com/rayyandev-git/snap-scroll';
             linkEl.textContent = 'Open GitHub Repo →';
             linkEl.style.display = 'inline-flex';
