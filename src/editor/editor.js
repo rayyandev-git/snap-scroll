@@ -4505,6 +4505,7 @@
     bindSettingsEvents();
     bindV130Features();
     bindKeyboard();
+    bindTourEvents();
 
     // Auto-adjust canvas fit smoothly when switching between 16" laptop and 24" monitor
     let resizeTimer = null;
@@ -4536,6 +4537,184 @@
 
     $('stitchLoader').style.display = 'none';
     $('emptyState').style.display = 'block';
+  }
+
+  // =========================
+  // Smooth GSAP Spotlight Onboarding Tour (1-time auto + Replay anytime)
+  // =========================
+  const TOUR_STEPS = [
+    {
+      selector: '#toolDock',
+      title: 'Annotation Dock',
+      desc: 'Draw arrows, shapes, numbered steps ①②③, inline text & smart blur. Hover any icon to see its name and shortcut.',
+      place: 'right'
+    },
+    {
+      selector: '#moreToolsBtn',
+      title: 'Hidden Power Tools (⋯)',
+      desc: 'Click the 3 dots anytime for 6 extra tools: Copy Text from Image, Magnifier, Pixel Ruler, Eyedropper, Spotlight & Logo Overlay.',
+      place: 'right',
+      openMore: true
+    },
+    {
+      selector: '#frameToggleBtn',
+      title: 'Mockup Frames & Social Presets',
+      desc: 'Wrap any screenshot in a sleek macOS frame with gradients, shadows & ready-made IG / X / Story sizes.',
+      place: 'bottom'
+    },
+    {
+      selector: '#cmdPaletteBtn',
+      title: 'Quick Search (⌘K)',
+      desc: 'Press Ctrl+K (or click here) to jump instantly to any tool, export option, or frame preset without hunting.',
+      place: 'bottom'
+    },
+    {
+      selector: '#navTabs',
+      title: 'Your Local Workspace',
+      desc: 'Switch between Editor, History, Compress, Focus (Reels & YouTube ranking), Storage monitor & Settings — 100% on-device.',
+      place: 'bottom'
+    }
+  ];
+
+  let tourActive = false;
+  let tourIndex = 0;
+
+  function renderTourStep(idx, animate = true) {
+    const overlay = $('tourOverlay');
+    const spot = $('tourSpotlight');
+    const card = $('tourCard');
+    if (!overlay || !spot || !card) return;
+
+    tourIndex = Math.max(0, Math.min(TOUR_STEPS.length - 1, idx));
+    const step = TOUR_STEPS[tourIndex];
+
+    // Preview the More Tools menu gently on Step 2 so users literally see what's inside!
+    const moreMenu = $('moreToolsMenu');
+    if (moreMenu) {
+      if (step.openMore) {
+        moreMenu.style.display = 'flex';
+        gsap.fromTo(moreMenu, { opacity: 0, x: -6 }, { opacity: 1, x: 0, duration: 0.25, ease: 'power2.out' });
+      } else {
+        moreMenu.style.display = 'none';
+      }
+    }
+
+    const target = document.querySelector(step.selector);
+    const pad = 7;
+    const rect = target ? target.getBoundingClientRect() : { left: window.innerWidth / 2 - 40, top: window.innerHeight / 2 - 20, width: 80, height: 40, right: window.innerWidth / 2 + 40, bottom: window.innerHeight / 2 + 20 };
+
+    const spotLeft = Math.max(4, rect.left - pad);
+    const spotTop = Math.max(4, rect.top - pad);
+    const spotW = rect.width + pad * 2;
+    const spotH = rect.height + pad * 2;
+
+    if (animate) {
+      gsap.to(spot, { left: spotLeft, top: spotTop, width: spotW, height: spotH, duration: 0.36, ease: 'power3.out' });
+    } else {
+      gsap.set(spot, { left: spotLeft, top: spotTop, width: spotW, height: spotH });
+    }
+
+    // Update content
+    $('tourTitle').textContent = step.title;
+    $('tourDesc').textContent = step.desc;
+    $('tourStepLbl').textContent = `${tourIndex + 1} / ${TOUR_STEPS.length}`;
+    $('tourPrevBtn').style.visibility = tourIndex === 0 ? 'hidden' : 'visible';
+    $('tourNextBtn').textContent = tourIndex === TOUR_STEPS.length - 1 ? 'Done ✓' : 'Next →';
+
+    const dotsEl = $('tourDots');
+    dotsEl.innerHTML = '';
+    TOUR_STEPS.forEach((_, i) => {
+      const d = document.createElement('span');
+      d.className = `tour-dot${i === tourIndex ? ' active' : ''}`;
+      dotsEl.appendChild(d);
+    });
+
+    // Smart card placement (never clips off-screen on 13"–16" laptops)
+    const cardW = 310;
+    const cardH = card.offsetHeight || 165;
+    let cLeft = rect.right + 18;
+    let cTop = rect.top;
+
+    if (step.openMore && moreMenu) {
+      const mr = moreMenu.getBoundingClientRect();
+      cLeft = mr.right + 14;
+      cTop = Math.max(16, mr.top);
+    } else if (step.place === 'bottom') {
+      cLeft = rect.left + rect.width / 2 - cardW / 2;
+      cTop = rect.bottom + 16;
+    }
+
+    cLeft = Math.max(12, Math.min(window.innerWidth - cardW - 12, cLeft));
+    cTop = Math.max(12, Math.min(window.innerHeight - cardH - 12, cTop));
+
+    if (animate) {
+      gsap.to(card, { left: cLeft, top: cTop, duration: 0.36, ease: 'power3.out' });
+      gsap.fromTo(card, { scale: 0.96 }, { scale: 1, duration: 0.28, ease: 'power2.out' });
+    } else {
+      gsap.set(card, { left: cLeft, top: cTop, opacity: 1, scale: 1 });
+    }
+  }
+
+  function startTour() {
+    if (currentView !== 'editor') switchView('editor');
+    const overlay = $('tourOverlay');
+    if (!overlay) return;
+    tourActive = true;
+    overlay.style.display = 'block';
+    gsap.fromTo(overlay, { opacity: 0 }, { opacity: 1, duration: 0.24, ease: 'power2.out' });
+    renderTourStep(0, false);
+  }
+
+  function endTour() {
+    if (!tourActive) return;
+    tourActive = false;
+    const moreMenu = $('moreToolsMenu');
+    if (moreMenu) moreMenu.style.display = 'none';
+    const overlay = $('tourOverlay');
+    try { chrome.storage.local.set({ snapTourDone: true }); } catch {}
+    if (overlay) {
+      gsap.to(overlay, {
+        opacity: 0,
+        duration: 0.2,
+        ease: 'power2.in',
+        onComplete: () => { overlay.style.display = 'none'; }
+      });
+    }
+  }
+
+  function bindTourEvents() {
+    $('tourSkipBtn')?.addEventListener('click', endTour);
+    $('tourPrevBtn')?.addEventListener('click', () => renderTourStep(tourIndex - 1, true));
+    $('tourNextBtn')?.addEventListener('click', () => {
+      if (tourIndex >= TOUR_STEPS.length - 1) endTour();
+      else renderTourStep(tourIndex + 1, true);
+    });
+    $('replayTourBtn')?.addEventListener('click', () => startTour());
+    window.addEventListener('resize', () => {
+      if (tourActive) renderTourStep(tourIndex, false);
+    });
+    document.addEventListener('keydown', (e) => {
+      if (!tourActive) return;
+      if (e.key === 'Escape') { e.preventDefault(); endTour(); }
+      else if (e.key === 'ArrowRight' || e.key === 'Enter') {
+        e.preventDefault();
+        if (tourIndex >= TOUR_STEPS.length - 1) endTour();
+        else renderTourStep(tourIndex + 1, true);
+      } else if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        renderTourStep(tourIndex - 1, true);
+      }
+    });
+
+    // Auto-launch once for brand-new users on Editor view
+    try {
+      chrome.storage.local.get('snapTourDone', (res) => {
+        if (chrome.runtime.lastError) return;
+        if (!res?.snapTourDone && currentView === 'editor') {
+          setTimeout(() => { if (currentView === 'editor' && !tourActive) startTour(); }, 550);
+        }
+      });
+    } catch {}
   }
 
   document.addEventListener('DOMContentLoaded', init);

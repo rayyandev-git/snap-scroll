@@ -1109,7 +1109,10 @@
                 <div class="sc-row"><span>Undo / Redo in Editor</span><kbd>Ctrl + Z / Ctrl + Y</kbd></div>
                 <div class="sc-row"><span>Duplicate Selected Shape</span><kbd>Ctrl + D</kbd></div>
               </div>
-              <button class="btn ghost sm" id="openShortcutsBtn" style="align-self:flex-start;margin-top:12px">Customize Shortcuts in Chrome →</button>
+              <div style="display:flex;gap:8px;margin-top:12px">
+                <button class="btn ghost sm" id="openShortcutsBtn">Customize Shortcuts in Chrome →</button>
+                <button class="btn primary sm" id="replayTourBtn">Replay Quick Tour</button>
+              </div>
             </section>
 
             <section class="settings-panel" id="sec-updates" style="display:none">
@@ -1167,6 +1170,26 @@
         </div>
         <div class="diff-stage">
           <canvas id="diffCanvas"></canvas>
+        </div>
+      </div>
+    </div>
+
+    <!-- Smooth GSAP Spotlight Product Tour (First-time onboarding + Replay) -->
+    <div class="tour-overlay" id="tourOverlay" style="display:none" role="dialog" aria-modal="true" aria-label="SnapScroll Quick Tour">
+      <div class="tour-spotlight" id="tourSpotlight"></div>
+      <div class="tour-card" id="tourCard">
+        <div class="tour-head">
+          <div class="tour-dots" id="tourDots"></div>
+          <span class="tour-step-lbl" id="tourStepLbl">1 / 5</span>
+        </div>
+        <h3 id="tourTitle">Welcome to SnapScroll</h3>
+        <p id="tourDesc"></p>
+        <div class="tour-actions">
+          <button class="tour-skip" id="tourSkipBtn">Skip</button>
+          <div class="tour-nav">
+            <button class="btn ghost sm" id="tourPrevBtn">← Back</button>
+            <button class="btn primary sm" id="tourNextBtn">Next →</button>
+          </div>
         </div>
       </div>
     </div>
