@@ -674,6 +674,237 @@
   }
 
   // Optional Live Page Pixel Ruler Overlay
+  function extractTextInViewportRect(rect) {
+    const pieces = [];
+    const seen = new Set();
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, {
+      acceptNode(node) {
+        if (!node.nodeValue || !node.nodeValue.trim()) return NodeFilter.FILTER_REJECT;
+        const p = node.parentElement;
+        if (!p) return NodeFilter.FILTER_REJECT;
+        if (p.closest('#snapscroll-copytext-overlay, #snapscroll-copytext-result, #snapscroll-focus-reel-pill')) return NodeFilter.FILTER_REJECT;
+        const tag = p.tagName;
+        if (tag === 'SCRIPT' || tag === 'STYLE' || tag === 'NOSCRIPT' || tag === 'TEMPLATE') return NodeFilter.FILTER_REJECT;
+        const st = getComputedStyle(p);
+        if (st.display === 'none' || st.visibility === 'hidden' || parseFloat(st.opacity) === 0) return NodeFilter.FILTER_REJECT;
+        return NodeFilter.FILTER_ACCEPT;
+      }
+    });
+    let node;
+    while ((node = walker.nextNode())) {
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      const rects = range.getClientRects();
+      let hitRect = null;
+      for (const r of rects) {
+        const overlapX = Math.max(0, Math.min(rect.right, r.right) - Math.max(rect.left, r.left));
+        const overlapY = Math.max(0, Math.min(rect.bottom, r.bottom) - Math.max(rect.top, r.top));
+        if (overlapX > 2 && overlapY > 2) { hitRect = r; break; }
+      }
+      if (hitRect) {
+        const txt = node.nodeValue.replace(/\s+/g, ' ').trim();
+        const key = `${Math.round(hitRect.top / 8)}_${Math.round(hitRect.left / 8)}_${txt}`;
+        if (txt && !seen.has(key)) {
+          seen.add(key);
+          pieces.push({ top: hitRect.top, left: hitRect.left, text: txt });
+        }
+      }
+    }
+    // Also include visible input/textarea values inside the crop box
+    document.querySelectorAll('input[type="text"], input[type="search"], input[type="email"], input[type="url"], textarea').forEach((el) => {
+      if (el.closest('#snapscroll-copytext-result')) return;
+      const val = (el.value || '').trim();
+      if (!val) return;
+      const r = el.getBoundingClientRect();
+      const overlapX = Math.max(0, Math.min(rect.right, r.right) - Math.max(rect.left, r.left));
+      const overlapY = Math.max(0, Math.min(rect.bottom, r.bottom) - Math.max(rect.top, r.top));
+      if (overlapX > 4 && overlapY > 4) {
+        pieces.push({ top: r.top, left: r.left, text: val });
+      }
+    });
+    pieces.sort((a, b) => (Math.abs(a.top - b.top) > 10 ? a.top - b.top : a.left - b.left));
+    const lines = [];
+    let curLine = [];
+    let lastTop = null;
+    for (const item of pieces) {
+      if (lastTop !== null && Math.abs(item.top - lastTop) > 10) {
+        lines.push(curLine.join(' '));
+        curLine = [item.text];
+      } else {
+        curLine.push(item.text);
+      }
+      lastTop = item.top;
+    }
+    if (curLine.length) lines.push(curLine.join(' '));
+    return lines.join('\n').trim();
+  }
+
+  function showCopyTextResultPopup(text, anchorRect) {
+    document.getElementById('snapscroll-copytext-result')?.remove();
+    const host = document.createElement('div');
+    host.id = 'snapscroll-copytext-result';
+    const popW = 330;
+    const left = Math.max(12, Math.min(window.innerWidth - popW - 12, anchorRect.left));
+    const top = anchorRect.bottom + 10 + 185 < window.innerHeight
+      ? anchorRect.bottom + 10
+      : Math.max(12, anchorRect.top - 185);
+    host.style.cssText = `position:fixed;left:${left}px;top:${top}px;width:${popW}px;z-index:2147483646;pointer-events:auto;`;
+    const sh = host.attachShadow({ mode: 'open' });
+    const hasText = !!text;
+    sh.innerHTML = `
+      <style>
+        .card{background:rgba(24,24,27,0.96);color:#f4f4f5;border:1px solid rgba(255,255,255,0.14);border-radius:14px;padding:11px;box-shadow:0 16px 40px rgba(0,0,0,0.42);font-family:system-ui,-apple-system,Segoe UI,sans-serif;backdrop-filter:blur(10px)}
+        .head{display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;font-size:12px;font-weight:700}
+        .badge{color:#34d399;font-weight:650;font-size:11px}
+        .badge.warn{color:#fbbf24}
+        .x{border:none;background:rgba(255,255,255,0.1);color:#e4e4e7;width:22px;height:22px;border-radius:50%;cursor:pointer;font-size:13px;display:grid;place-items:center}
+        textarea{width:100%;box-sizing:border-box;min-height:84px;max-height:160px;resize:vertical;border-radius:9px;border:1px solid rgba(255,255,255,0.16);background:rgba(9,9,11,0.72);color:#fafafa;padding:8px;font:12px/1.45 system-ui,-apple-system,sans-serif;outline:none}
+        textarea:focus{border-color:#6366f1}
+        .actions{display:flex;gap:6px;margin-top:8px}
+        button.btn{flex:1;border:none;border-radius:8px;padding:7px 9px;font:600 11.5px system-ui,-apple-system,sans-serif;cursor:pointer;background:rgba(255,255,255,0.12);color:#fff}
+        button.btn.pri{background:#5e6ad2}
+        button.btn:hover{filter:brightness(1.1)}
+      </style>
+      <div class="card">
+        <div class="head">
+          <span>${hasText ? 'Copied from crop!' : 'No selectable text here'}</span>
+          <span class="badge ${hasText ? '' : 'warn'}">${hasText ? 'Auto-copied ✓' : 'Image text'}</span>
+          <button class="x" id="ctClose" title="Close (Esc)">×</button>
+        </div>
+        <textarea id="ctArea" placeholder="Text inside cropped area appears here...">${hasText ? text.replace(/</g, '&lt;') : ''}</textarea>
+        <div class="actions">
+          ${hasText ? '<button class="btn pri" id="ctCopyAll">Copy All</button><button class="btn" id="ctCopySel">Copy Selected</button>' : '<button class="btn pri" id="ctOpenRecrop">Crop Again</button>'}
+        </div>
+      </div>`;
+    document.body.appendChild(host);
+
+    const area = sh.getElementById('ctArea');
+    const close = () => {
+      document.removeEventListener('keydown', onEsc, true);
+      host.remove();
+    };
+    const onEsc = (e) => { if (e.key === 'Escape') close(); };
+    document.addEventListener('keydown', onEsc, true);
+    sh.getElementById('ctClose').addEventListener('click', close);
+
+    if (hasText) {
+      navigator.clipboard?.writeText(text).catch(() => {});
+      sh.getElementById('ctCopyAll')?.addEventListener('click', () => {
+        navigator.clipboard?.writeText(area.value).catch(() => {});
+        const b = sh.getElementById('ctCopyAll');
+        b.textContent = 'Copied ✓';
+        setTimeout(() => { b.textContent = 'Copy All'; }, 1200);
+      });
+      sh.getElementById('ctCopySel')?.addEventListener('click', () => {
+        const s = area.value.slice(area.selectionStart, area.selectionEnd).trim();
+        const out = s || area.value;
+        navigator.clipboard?.writeText(out).catch(() => {});
+        const b = sh.getElementById('ctCopySel');
+        b.textContent = s ? 'Part Copied ✓' : 'Copied All ✓';
+        setTimeout(() => { b.textContent = 'Copy Selected'; }, 1200);
+      });
+      setTimeout(() => area.focus(), 40);
+    } else {
+      sh.getElementById('ctOpenRecrop')?.addEventListener('click', () => {
+        close();
+        startCopyTextCropOverlay();
+      });
+    }
+  }
+
+  function startCopyTextCropOverlay() {
+    if (regionCleanup) regionCleanup();
+    document.getElementById('snapscroll-copytext-result')?.remove();
+    const overlay = document.createElement('div');
+    overlay.id = 'snapscroll-copytext-overlay';
+    Object.assign(overlay.style, {
+      position: 'fixed',
+      inset: '0',
+      zIndex: '2147483645',
+      background: 'rgba(15, 23, 42, 0.28)',
+      cursor: 'crosshair',
+      userSelect: 'none'
+    });
+    const hint = document.createElement('div');
+    hint.textContent = 'Drag over text to auto-copy • Esc to cancel';
+    Object.assign(hint.style, {
+      position: 'fixed',
+      top: '14px',
+      left: '50%',
+      transform: 'translateX(-50%)',
+      padding: '7px 14px',
+      borderRadius: '999px',
+      background: 'rgba(24,24,27,0.92)',
+      color: '#f4f4f5',
+      font: '600 12px system-ui,-apple-system,sans-serif',
+      boxShadow: '0 8px 24px rgba(0,0,0,0.3)',
+      pointerEvents: 'none'
+    });
+    const selBox = document.createElement('div');
+    Object.assign(selBox.style, {
+      position: 'fixed',
+      display: 'none',
+      border: '2px solid #6366f1',
+      background: 'rgba(99, 102, 241, 0.14)',
+      borderRadius: '4px',
+      pointerEvents: 'none'
+    });
+    overlay.appendChild(hint);
+    overlay.appendChild(selBox);
+    document.body.appendChild(overlay);
+
+    let startX = 0;
+    let startY = 0;
+    let dragging = false;
+
+    const cleanup = () => {
+      document.removeEventListener('keydown', onKey, true);
+      overlay.remove();
+      regionCleanup = null;
+    };
+    const onKey = (e) => { if (e.key === 'Escape') cleanup(); };
+    document.addEventListener('keydown', onKey, true);
+
+    overlay.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0) return;
+      dragging = true;
+      startX = e.clientX;
+      startY = e.clientY;
+      selBox.style.display = 'block';
+      selBox.style.left = `${startX}px`;
+      selBox.style.top = `${startY}px`;
+      selBox.style.width = '0px';
+      selBox.style.height = '0px';
+      try { overlay.setPointerCapture(e.pointerId); } catch {}
+    });
+    overlay.addEventListener('pointermove', (e) => {
+      if (!dragging) return;
+      const x = Math.min(startX, e.clientX);
+      const y = Math.min(startY, e.clientY);
+      const w = Math.abs(e.clientX - startX);
+      const h = Math.abs(e.clientY - startY);
+      selBox.style.left = `${x}px`;
+      selBox.style.top = `${y}px`;
+      selBox.style.width = `${w}px`;
+      selBox.style.height = `${h}px`;
+    });
+    overlay.addEventListener('pointerup', (e) => {
+      if (!dragging) return;
+      dragging = false;
+      const left = Math.min(startX, e.clientX);
+      const top = Math.min(startY, e.clientY);
+      const width = Math.abs(e.clientX - startX);
+      const height = Math.abs(e.clientY - startY);
+      const rect = { left, top, right: left + width, bottom: top + height, width, height };
+      cleanup();
+      if (width < 8 || height < 8) return;
+      const text = extractTextInViewportRect(rect);
+      showCopyTextResultPopup(text, rect);
+    });
+
+    regionCleanup = cleanup;
+  }
+
   function startLiveRulerOverlay() {
     if (regionCleanup) regionCleanup();
     const overlay = document.createElement('div');
@@ -1035,6 +1266,12 @@
 
     if (msg.type === 'SNAP_START_TABLE_CSV') {
       startTableCsvPicker();
+      sendResponse({ ok: true });
+      return false;
+    }
+
+    if (msg.type === 'SNAP_START_COPY_TEXT') {
+      startCopyTextCropOverlay();
       sendResponse({ ok: true });
       return false;
     }

@@ -408,6 +408,11 @@
     $('captureRegionBtn').addEventListener('click', triggerRegion);
     $('captureElementBtn').addEventListener('click', triggerElementPick);
     $('colorPickBtn').addEventListener('click', triggerColorPick);
+    $('copyTextCropBtn')?.addEventListener('click', () => {
+      chrome.runtime.sendMessage({ type: 'SNAP_COPY_TEXT_START' }).then((r) => {
+        if (r?.ok) window.close(); else showToast(r?.error || 'Cannot copy text on this page.');
+      }).catch(() => showToast('Cannot copy text on this page.'));
+    });
     $('liveRulerBtn').addEventListener('click', () => {
       chrome.runtime.sendMessage({ type: 'SNAP_LIVE_RULER_START' }).then((r) => {
         if (r?.ok) window.close(); else showToast(r?.error || 'Cannot run ruler here.');

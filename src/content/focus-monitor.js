@@ -26,8 +26,37 @@
   let pillDismissed = false;
   let pillHost = null;
   let pillShadow = null;
+  let pillPos = null; // { left, top } persisted in chrome.storage.local
   let pillState = { count: 0, limit: 20, lastId: '' };
   let activeAnims = [];
+
+  try {
+    chrome.storage.local.get('focusPillPos', (res) => {
+      if (chrome.runtime.lastError) return;
+      if (res && res.focusPillPos && typeof res.focusPillPos.left === 'number' && typeof res.focusPillPos.top === 'number') {
+        pillPos = res.focusPillPos;
+        if (pillHost && pillHost.isConnected) applyPillPos();
+      }
+    });
+  } catch {}
+
+  function clampPillPos(left, top) {
+    const w = pillHost?.offsetWidth || 220;
+    const h = pillHost?.offsetHeight || 54;
+    return {
+      left: Math.max(8, Math.min(window.innerWidth - w - 8, left)),
+      top: Math.max(8, Math.min(window.innerHeight - h - 8, top))
+    };
+  }
+
+  function applyPillPos() {
+    if (!pillHost || !pillPos) return;
+    const c = clampPillPos(pillPos.left, pillPos.top);
+    pillPos = c;
+    pillHost.style.left = `${c.left}px`;
+    pillHost.style.top = `${c.top}px`;
+    pillHost.style.transform = 'none';
+  }
 
   function send(msg) {
     return new Promise((resolve) => {
@@ -126,7 +155,8 @@
     pillShadow = pillHost.attachShadow({ mode: 'open' });
     pillShadow.innerHTML = `
       <style>
-        .wrap{display:flex;align-items:center;gap:10px;padding:7px 12px 7px 8px;border-radius:999px;background:rgba(24,24,27,0.92);backdrop-filter:blur(10px);color:#f4f4f5;border:1px solid rgba(255,255,255,0.14);box-shadow:0 10px 28px rgba(0,0,0,0.34);font-family:system-ui,-apple-system,Segoe UI,sans-serif;font-size:12px;line-height:1.2;user-select:none}
+        .wrap{display:flex;align-items:center;gap:10px;padding:7px 12px 7px 8px;border-radius:999px;background:rgba(24,24,27,0.92);backdrop-filter:blur(10px);color:#f4f4f5;border:1px solid rgba(255,255,255,0.14);box-shadow:0 10px 28px rgba(0,0,0,0.34);font-family:system-ui,-apple-system,Segoe UI,sans-serif;font-size:12px;line-height:1.2;user-select:none;cursor:grab;touch-action:none}
+        .wrap.dragging{cursor:grabbing;box-shadow:0 14px 36px rgba(0,0,0,0.45)}
         .avatar{width:38px;height:38px;flex-shrink:0;display:grid;place-items:center}
         .meta{display:flex;flex-direction:column;gap:3px;min-width:128px}
         .top{display:flex;align-items:baseline;justify-content:space-between;gap:8px}
@@ -137,7 +167,7 @@
         .close{border:none;background:rgba(255,255,255,0.08);color:#d4d4d8;width:22px;height:22px;border-radius:50%;cursor:pointer;font-size:13px;display:grid;place-items:center;padding:0;margin-left:2px}
         .close:hover{background:rgba(255,255,255,0.18);color:#fff}
       </style>
-      <div class="wrap">
+      <div class="wrap" id="sfWrap" title="Drag anywhere to move">
         <div class="avatar" id="sfAvatar"></div>
         <div class="meta">
           <div class="top">
@@ -148,14 +178,50 @@
         </div>
         <button class="close" id="sfClose" title="Hide counter on this tab">×</button>
       </div>`;
-    pillShadow.getElementById('sfClose').addEventListener('click', () => {
+    const wrapEl = pillShadow.getElementById('sfWrap');
+    const closeEl = pillShadow.getElementById('sfClose');
+    closeEl.addEventListener('click', (e) => {
+      e.stopPropagation();
       pillDismissed = true;
       stopCartoonAnims();
       pillHost?.remove();
       pillHost = null;
       pillShadow = null;
     });
+
+    // Smooth pointer drag anywhere on screen (saved locally)
+    let dragging = false;
+    let dragOffX = 0;
+    let dragOffY = 0;
+    wrapEl.addEventListener('pointerdown', (e) => {
+      if (e.target === closeEl || closeEl.contains(e.target)) return;
+      if (e.button !== 0) return;
+      const rect = pillHost.getBoundingClientRect();
+      dragging = true;
+      dragOffX = e.clientX - rect.left;
+      dragOffY = e.clientY - rect.top;
+      wrapEl.classList.add('dragging');
+      try { wrapEl.setPointerCapture(e.pointerId); } catch {}
+      e.preventDefault();
+    });
+    wrapEl.addEventListener('pointermove', (e) => {
+      if (!dragging) return;
+      pillPos = clampPillPos(e.clientX - dragOffX, e.clientY - dragOffY);
+      applyPillPos();
+    });
+    const endDrag = () => {
+      if (!dragging) return;
+      dragging = false;
+      wrapEl.classList.remove('dragging');
+      if (pillPos) {
+        try { chrome.storage.local.set({ focusPillPos: pillPos }); } catch {}
+      }
+    };
+    wrapEl.addEventListener('pointerup', endDrag);
+    wrapEl.addEventListener('pointercancel', endDrag);
+
     document.body.appendChild(pillHost);
+    if (pillPos) applyPillPos();
     return pillShadow;
   }
 

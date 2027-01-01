@@ -536,6 +536,15 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     return true;
   }
 
+  if (msg.type === 'SNAP_COPY_TEXT_START') {
+    getActiveTab().then(async (tab) => {
+      await ensureContentScript(tab.id);
+      await chrome.tabs.sendMessage(tab.id, { type: 'SNAP_START_COPY_TEXT' });
+      sendResponse({ ok: true });
+    }).catch((e) => sendResponse({ ok: false, error: e.message }));
+    return true;
+  }
+
   return false;
 });
 

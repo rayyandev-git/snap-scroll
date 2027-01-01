@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "SnapScroll — Private Full-Page Capture",
-  "version": "1.4.1",
+  "version": "1.4.2",
   "description": "100% private full-page, chat & region screenshot studio with built-in editor, PDF export, compressor, loupe color picker & local Focus tracker.",
   "icons": {
     "16": "icons/icon16.png",
