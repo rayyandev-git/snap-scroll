@@ -144,8 +144,8 @@
         <button class="micro-btn" id="liveRulerBtn" title="Measure spacing on live page">
           <span>📏</span> Ruler
         </button>
-        <button class="micro-btn" id="tableCsvBtn" title="Export HTML table to CSV">
-          <span>📊</span> CSV
+        <button class="micro-btn" id="openDevKitBtn" title="Open Developer Toolkit (8 tools)">
+          <span>🛠️</span> DevKit
         </button>
       </div>
 
@@ -292,6 +292,33 @@
             <strong>On-Device Processing</strong>
             <span>Stitching, editing, blur, &amp; PDF export run inside your browser</span>
           </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Developer Toolkit Drawer View (v1.8.0 — zero extra main popup height!) -->
+    <section class="drawer-view" id="devKitView" style="display:none">
+      <div class="drawer-head">
+        <button class="back-btn" id="devKitBackBtn">← Back</button>
+        <span class="drawer-title">Developer Toolkit</span>
+      </div>
+      <div class="dk-grid">
+        <button class="dk-card" data-dk-tool="palette"><span>🎨</span><strong>Color Palette</strong><small>Top 12 HEX swatches</small></button>
+        <button class="dk-card" data-dk-tool="inspector"><span>🔍</span><strong>CSS Inspector</strong><small>Hover &amp; copy CSS</small></button>
+        <button class="dk-card" data-dk-tool="spacing"><span>📐</span><strong>Spacing Ruler</strong><small>2-element gap (px)</small></button>
+        <button class="dk-card" data-dk-tool="fonts"><span>🔤</span><strong>Font Detector</strong><small>Families &amp; weights</small></button>
+        <button class="dk-card" data-dk-tool="contrast"><span>◐</span><strong>Contrast Check</strong><small>WCAG AA / AAA</small></button>
+        <button class="dk-card" data-dk-tool="images"><span>🖼️</span><strong>Image Saver</strong><small>Inspect &amp; download</small></button>
+        <button class="dk-card" data-dk-tool="links"><span>🔗</span><strong>Link Checker</strong><small>Broken link scan</small></button>
+        <button class="dk-card" id="tableCsvBtn"><span>📊</span><strong>Table → CSV</strong><small>Export HTML table</small></button>
+      </div>
+      <div class="dk-resp-box">
+        <span class="dk-resp-lbl">Responsive Preview</span>
+        <div class="dk-resp-pills">
+          <button data-vw="390" data-vh="844">Mobile</button>
+          <button data-vw="768" data-vh="1024">Tablet</button>
+          <button data-vw="1366" data-vh="768">Laptop</button>
+          <button data-vw="1920" data-vh="1080">Desktop</button>
         </div>
       </div>
     </section>

@@ -545,6 +545,27 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     return true;
   }
 
+  if (msg.type === 'SNAP_DEVKIT_RUN') {
+    getActiveTab().then(async (tab) => {
+      await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['src/content/devkit.js'] });
+      await chrome.tabs.sendMessage(tab.id, { type: 'SNAP_DEVKIT_TOOL', tool: msg.tool });
+      sendResponse({ ok: true });
+    }).catch((e) => sendResponse({ ok: false, error: e.message }));
+    return true;
+  }
+
+  if (msg.type === 'SNAP_DEVKIT_RESIZE') {
+    chrome.windows.getCurrent().then(async (win) => {
+      await chrome.windows.update(win.id, {
+        width: Math.max(360, Number(msg.width) || 1366),
+        height: Math.max(500, Number(msg.height) || 768),
+        state: 'normal'
+      });
+      sendResponse({ ok: true });
+    }).catch((e) => sendResponse({ ok: false, error: e.message }));
+    return true;
+  }
+
   return false;
 });
 

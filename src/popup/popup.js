@@ -100,7 +100,7 @@
   }
 
   function switchView(showId) {
-    const views = ['mainView', 'progressView', 'privacyView', 'colorHistoryView'];
+    const views = ['mainView', 'progressView', 'privacyView', 'colorHistoryView', 'devKitView'];
     if (showId === 'progressView') {
       startScannerLoop();
     } else {
@@ -418,7 +418,27 @@
         if (r?.ok) window.close(); else showToast(r?.error || 'Cannot run ruler here.');
       }).catch(() => showToast('Cannot run ruler here.'));
     });
-    $('tableCsvBtn').addEventListener('click', () => {
+    $('openDevKitBtn')?.addEventListener('click', () => switchView('devKitView'));
+    $('devKitBackBtn')?.addEventListener('click', () => switchView('mainView'));
+    document.querySelectorAll('[data-dk-tool]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        chrome.runtime.sendMessage({ type: 'SNAP_DEVKIT_RUN', tool: btn.dataset.dkTool }).then((r) => {
+          if (r?.ok) window.close(); else showToast(r?.error || 'Cannot run tool here.');
+        }).catch(() => showToast('Cannot run tool on this page.'));
+      });
+    });
+    document.querySelectorAll('[data-vw]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        chrome.runtime.sendMessage({
+          type: 'SNAP_DEVKIT_RESIZE',
+          width: Number(btn.dataset.vw),
+          height: Number(btn.dataset.vh)
+        }).then((r) => {
+          if (r?.ok) window.close(); else showToast(r?.error || 'Cannot resize window.');
+        }).catch(() => showToast('Cannot resize window.'));
+      });
+    });
+    $('tableCsvBtn')?.addEventListener('click', () => {
       chrome.runtime.sendMessage({ type: 'SNAP_TABLE_CSV_START' }).then((r) => {
         if (r?.ok) window.close(); else showToast(r?.error || 'Cannot export table here.');
       }).catch(() => showToast('Cannot export table here.'));
