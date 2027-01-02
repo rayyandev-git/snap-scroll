@@ -352,10 +352,294 @@
     summary.innerHTML = `<div><strong>${okCount} OK • ${badCount} Broken • ${extCount} External</strong><small>Cross-origin links skipped due to browser CORS</small></div>`;
   }
 
+  function collectButtonHoverRules() {
+    const hoverRules = [];
+    for (const sheet of Array.from(document.styleSheets)) {
+      let rules;
+      try { rules = sheet.cssRules; } catch { continue; } // Skip cross-origin CORS sheets safely
+      if (!rules) continue;
+      for (const r of Array.from(rules)) {
+        if (!r.selectorText || !r.selectorText.includes(':hover')) continue;
+        const st = r.style;
+        const bg = st.backgroundColor || st.background;
+        const col = st.color;
+        const brd = st.borderColor;
+        const tr = st.transform;
+        const sh = st.boxShadow;
+        if (bg || col || brd || tr || sh) {
+          const baseSel = r.selectorText.split(',')[0].trim();
+          const isBtnLike = /button|btn|cta|action|pill|a:hover|\[role/i.test(baseSel);
+          if (isBtnLike) {
+            hoverRules.push({
+              selector: baseSel.slice(0, 56),
+              bg: bg ? (rgbToHex(bg) || bg) : '',
+              color: col ? (rgbToHex(col) || col) : '',
+              border: brd ? (rgbToHex(brd) || brd) : '',
+              transform: tr || '',
+              shadow: sh ? 'yes' : ''
+            });
+          }
+        }
+        if (hoverRules.length >= 24) break;
+      }
+      if (hoverRules.length >= 24) break;
+    }
+    return hoverRules;
+  }
+
+  function runDesignKit() {
+    const { sh, body } = makeShadowPanel('Design System & Brand Kit', 410);
+    // Inject compact extra styles for tabs & hierarchy rows
+    const extra = document.createElement('style');
+    extra.textContent = `
+      .dk-tabs{display:flex;gap:4px;margin-bottom:8px;background:rgba(255,255,255,0.06);padding:3px;border-radius:9px}
+      .dk-tab{flex:1;border:none;border-radius:7px;padding:6px 4px;background:transparent;color:#a1a1aa;font:650 11px system-ui,sans-serif;cursor:pointer}
+      .dk-tab.active{background:#5e6ad2;color:#fff}
+      .sec-lbl{font-size:10.5px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:#a1a1aa;margin:6px 0 3px}
+      .chip{display:inline-flex;align-items:center;gap:5px;padding:2px 6px;border-radius:6px;background:rgba(255,255,255,0.07);font:10.5px ui-monospace,monospace;color:#f4f4f5;cursor:pointer}
+      .chip i{width:10px;height:10px;border-radius:3px;border:1px solid rgba(255,255,255,0.28);display:inline-block}
+      .btn-preview{display:inline-block;padding:4px 9px;border-radius:6px;font-size:11px;font-weight:600;max-width:130px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+      .hier-row{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 8px;border-radius:8px;background:rgba(255,255,255,0.05);border:1px solid rgba(255,255,255,0.08)}
+      .hier-tag{font:700 10px ui-monospace,monospace;padding:2px 5px;border-radius:5px;background:rgba(94,106,210,0.25);color:#c7d2fe}
+      .dk-export-row{display:flex;gap:6px;margin-top:8px}
+    `;
+    sh.appendChild(extra);
+
+    const tabs = document.createElement('div');
+    tabs.className = 'dk-tabs';
+    tabs.innerHTML = `
+      <button class="dk-tab active" data-t="colors">Colors</button>
+      <button class="dk-tab" data-t="buttons">Buttons &amp; Hover</button>
+      <button class="dk-tab" data-t="type">Fonts &amp; Hierarchy</button>
+    `;
+    body.appendChild(tabs);
+    const content = document.createElement('div');
+    content.style.cssText = 'display:flex;flex-direction:column;gap:6px;';
+    body.appendChild(content);
+
+    // 1. Collect Global Colors
+    const counts = new Map();
+    Array.from(document.querySelectorAll('body *')).slice(0, 700).forEach((el) => {
+      if (el.id === ROOT_ID) return;
+      const st = getComputedStyle(el);
+      [st.backgroundColor, st.color, st.borderTopColor].forEach((raw) => {
+        const rgb = parseRgb(raw);
+        if (!rgb || rgb.a < 0.35) return;
+        const hex = rgbToHex(raw);
+        if (hex) counts.set(hex, (counts.get(hex) || 0) + 1);
+      });
+    });
+    const topColors = Array.from(counts.entries()).sort((a, b) => b[1] - a[1]).slice(0, 12);
+
+    // 2. Collect Headings & Hierarchy (H1-H6 + Body + Link)
+    const bodySt = getComputedStyle(document.body);
+    const pageBg = rgbToHex(bodySt.backgroundColor) || '#FFFFFF';
+    const bodyText = rgbToHex(bodySt.color) || '#000000';
+    const linkEl = document.querySelector('a[href]');
+    const linkColor = linkEl ? (rgbToHex(getComputedStyle(linkEl).color) || '') : '';
+    const headingLevels = ['h1', 'h2', 'h3', 'h4', 'h5', 'h6'];
+    const hierarchy = [];
+    headingLevels.forEach((tag) => {
+      const el = document.querySelector(tag);
+      if (!el) return;
+      const st = getComputedStyle(el);
+      hierarchy.push({
+        tag: tag.toUpperCase(),
+        font: st.fontFamily.split(',')[0].replace(/["']/g, '').trim(),
+        size: st.fontSize,
+        weight: st.fontWeight,
+        lineHeight: st.lineHeight,
+        spacing: st.letterSpacing,
+        color: rgbToHex(st.color) || st.color,
+        sample: el.textContent.trim().slice(0, 28)
+      });
+    });
+
+    // 3. Collect Buttons + Hover Rules
+    const btnEls = Array.from(document.querySelectorAll('button, [role="button"], .btn, a.btn')).slice(0, 40);
+    const btnSeen = new Set();
+    const buttons = [];
+    for (const el of btnEls) {
+      const r = el.getBoundingClientRect();
+      if (r.width < 28 || r.height < 18) continue;
+      const st = getComputedStyle(el);
+      const bg = rgbToHex(st.backgroundColor) || 'transparent';
+      const color = rgbToHex(st.color) || st.color;
+      const key = `${bg}_${color}_${st.borderRadius}`;
+      if (btnSeen.has(key)) continue;
+      btnSeen.add(key);
+      buttons.push({
+        label: (el.textContent || 'Button').replace(/\s+/g, ' ').trim().slice(0, 18) || 'Button',
+        bg,
+        color,
+        border: rgbToHex(st.borderTopColor) || '',
+        radius: st.borderRadius,
+        padding: st.padding,
+        font: `${st.fontFamily.split(',')[0].replace(/["']/g, '').trim()} ${st.fontSize} / ${st.fontWeight}`
+      });
+      if (buttons.length >= 8) break;
+    }
+    const hoverRules = collectButtonHoverRules();
+
+    // 4. Collect Fonts Summary
+    const fontsMap = new Map();
+    Array.from(document.querySelectorAll('h1,h2,h3,p,a,button,span')).slice(0, 350).forEach((el) => {
+      if (!el.textContent.trim()) return;
+      const st = getComputedStyle(el);
+      const fam = st.fontFamily.split(',')[0].replace(/["']/g, '').trim();
+      if (!fontsMap.has(fam)) fontsMap.set(fam, new Set());
+      fontsMap.get(fam).add(st.fontWeight);
+    });
+
+    const copyText = (txt, el, orig) => {
+      navigator.clipboard?.writeText(txt).catch(() => {});
+      if (el) { el.textContent = 'Copied ✓'; setTimeout(() => { el.textContent = orig; }, 950); }
+    };
+
+    const renderTab = (tabName) => {
+      content.innerHTML = '';
+      if (tabName === 'colors') {
+        const l1 = document.createElement('div'); l1.className = 'sec-lbl'; l1.textContent = 'Page Surfaces & Text';
+        content.appendChild(l1);
+        const surf = document.createElement('div'); surf.className = 'row';
+        surf.style.flexWrap = 'wrap';
+        surf.innerHTML = `
+          <span class="chip" data-c="${pageBg}"><i style="background:${pageBg}"></i>BG ${pageBg}</span>
+          <span class="chip" data-c="${bodyText}"><i style="background:${bodyText}"></i>Text ${bodyText}</span>
+          ${linkColor ? `<span class="chip" data-c="${linkColor}"><i style="background:${linkColor}"></i>Link ${linkColor}</span>` : ''}
+        `;
+        surf.querySelectorAll('.chip').forEach((c) => c.addEventListener('click', () => copyText(c.dataset.c, c, c.textContent)));
+        content.appendChild(surf);
+
+        if (hierarchy.length) {
+          const lh = document.createElement('div'); lh.className = 'sec-lbl'; lh.textContent = 'Heading Colors';
+          content.appendChild(lh);
+          const hRow = document.createElement('div'); hRow.className = 'row'; hRow.style.flexWrap = 'wrap';
+          hRow.innerHTML = hierarchy.map((h) => `<span class="chip" data-c="${h.color}"><i style="background:${h.color}"></i>${h.tag} ${h.color}</span>`).join('');
+          hRow.querySelectorAll('.chip').forEach((c) => c.addEventListener('click', () => copyText(c.dataset.c, c, c.textContent)));
+          content.appendChild(hRow);
+        }
+
+        const l2 = document.createElement('div'); l2.className = 'sec-lbl'; l2.textContent = 'Top 12 Site Colors (Click to copy)';
+        content.appendChild(l2);
+        const grid = document.createElement('div'); grid.className = 'sw-grid';
+        topColors.forEach(([hex, n]) => {
+          const b = document.createElement('button');
+          b.className = 'sw';
+          b.title = `Used ${n}×`;
+          b.innerHTML = `<i style="background:${hex}"></i><span>${hex}</span>`;
+          b.addEventListener('click', () => copyText(hex, b.querySelector('span'), hex));
+          grid.appendChild(b);
+        });
+        content.appendChild(grid);
+      } else if (tabName === 'buttons') {
+        const l1 = document.createElement('div'); l1.className = 'sec-lbl'; l1.textContent = `Button Styles (${buttons.length})`;
+        content.appendChild(l1);
+        buttons.forEach((b) => {
+          const row = document.createElement('div'); row.className = 'row';
+          row.style.flexDirection = 'column'; row.style.alignItems = 'stretch';
+          row.innerHTML = `
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+              <span class="btn-preview" style="background:${b.bg};color:${b.color};border-radius:${b.radius};border:1px solid ${b.border || 'transparent'}">${b.label}</span>
+              <small>${b.font}</small>
+            </div>
+            <div style="display:flex;flex-wrap:wrap;gap:5px;margin-top:4px">
+              <span class="chip" data-c="${b.bg}"><i style="background:${b.bg}"></i>BG ${b.bg}</span>
+              <span class="chip" data-c="${b.color}"><i style="background:${b.color}"></i>Txt ${b.color}</span>
+              <span class="chip" data-c="${b.radius}">Rad ${b.radius}</span>
+            </div>`;
+          row.querySelectorAll('.chip').forEach((c) => c.addEventListener('click', () => copyText(c.dataset.c, c, c.textContent)));
+          content.appendChild(row);
+        });
+        if (!buttons.length) content.innerHTML += '<div class="row"><small>No styled buttons detected.</small></div>';
+
+        const l2 = document.createElement('div'); l2.className = 'sec-lbl'; l2.textContent = `Hover Effect Rules (${hoverRules.length})`;
+        content.appendChild(l2);
+        hoverRules.slice(0, 12).forEach((hr) => {
+          const row = document.createElement('div'); row.className = 'row';
+          row.style.flexDirection = 'column'; row.style.alignItems = 'flex-start'; row.style.gap = '4px';
+          row.innerHTML = `
+            <strong style="font-size:10.5px;font-family:ui-monospace,monospace">${hr.selector}</strong>
+            <div style="display:flex;flex-wrap:wrap;gap:4px">
+              ${hr.bg ? `<span class="chip"><i style="background:${hr.bg}"></i>BG ${hr.bg}</span>` : ''}
+              ${hr.color ? `<span class="chip"><i style="background:${hr.color}"></i>Txt ${hr.color}</span>` : ''}
+              ${hr.border ? `<span class="chip"><i style="background:${hr.border}"></i>Bdr ${hr.border}</span>` : ''}
+              ${hr.transform ? `<span class="chip">${hr.transform.slice(0, 22)}</span>` : ''}
+              ${hr.shadow ? '<span class="chip">shadow</span>' : ''}
+            </div>`;
+          content.appendChild(row);
+        });
+        if (!hoverRules.length) {
+          content.innerHTML += '<div class="row"><small>No accessible same-origin :hover rules (some CSS is external/CORS).</small></div>';
+        }
+      } else {
+        const l1 = document.createElement('div'); l1.className = 'sec-lbl'; l1.textContent = 'Fonts Used';
+        content.appendChild(l1);
+        Array.from(fontsMap.entries()).slice(0, 8).forEach(([fam, ws]) => {
+          const row = document.createElement('div'); row.className = 'row';
+          row.innerHTML = `<div><strong>${fam}</strong><small>Weights: ${Array.from(ws).sort().join(', ')}</small></div>`;
+          content.appendChild(row);
+        });
+
+        const l2 = document.createElement('div'); l2.className = 'sec-lbl'; l2.textContent = 'Page Type Hierarchy (H1 → H6 / Body)';
+        content.appendChild(l2);
+        hierarchy.forEach((h) => {
+          const row = document.createElement('div'); row.className = 'hier-row';
+          row.innerHTML = `
+            <div style="min-width:0">
+              <span class="hier-tag">${h.tag}</span>
+              <strong style="font-size:11.5px;margin-left:4px">${h.font}</strong>
+              <small style="display:block;color:#a1a1aa;font-size:10px;margin-top:2px">${h.size} • w${h.weight} • lh ${h.lineHeight} • ls ${h.spacing}</small>
+            </div>
+            <span class="chip" data-c="${h.color}"><i style="background:${h.color}"></i>${h.color}</span>`;
+          row.querySelector('.chip').addEventListener('click', (e) => copyText(h.color, e.currentTarget, h.color));
+          content.appendChild(row);
+        });
+        const bRow = document.createElement('div'); bRow.className = 'hier-row';
+        bRow.innerHTML = `
+          <div><span class="hier-tag">BODY</span> <strong style="font-size:11.5px">${bodySt.fontFamily.split(',')[0].replace(/["']/g, '').trim()}</strong>
+          <small style="display:block;color:#a1a1aa;font-size:10px;margin-top:2px">${bodySt.fontSize} • w${bodySt.fontWeight} • lh ${bodySt.lineHeight}</small></div>
+          <span class="chip"><i style="background:${bodyText}"></i>${bodyText}</span>`;
+        content.appendChild(bRow);
+      }
+    };
+
+    renderTab('colors');
+    tabs.querySelectorAll('.dk-tab').forEach((tb) => {
+      tb.addEventListener('click', () => {
+        tabs.querySelectorAll('.dk-tab').forEach((x) => x.classList.toggle('active', x === tb));
+        renderTab(tb.dataset.t);
+      });
+    });
+
+    // Bottom one-click CSS / JSON design tokens export
+    const exportRow = document.createElement('div');
+    exportRow.className = 'dk-export-row';
+    const cssBtn = document.createElement('button'); cssBtn.className = 'btn'; cssBtn.style.flex = '1'; cssBtn.textContent = 'Copy CSS Tokens';
+    const jsonBtn = document.createElement('button'); jsonBtn.className = 'btn sec'; jsonBtn.style.flex = '1'; jsonBtn.textContent = 'Copy JSON';
+    cssBtn.addEventListener('click', () => {
+      const h1 = hierarchy[0];
+      const b0 = buttons[0];
+      const hv0 = hoverRules[0];
+      const css = `:root {\n  --bg: ${pageBg};\n  --text: ${bodyText};\n  --link: ${linkColor || bodyText};\n  --heading-color: ${h1?.color || bodyText};\n  --heading-font: "${h1?.font || 'sans-serif'}";\n  --body-font: "${bodySt.fontFamily.split(',')[0].replace(/["']/g, '').trim()}";\n  --btn-bg: ${b0?.bg || '#000'};\n  --btn-text: ${b0?.color || '#fff'};\n  --btn-radius: ${b0?.radius || '8px'};\n${hv0?.bg ? `  --btn-hover-bg: ${hv0.bg};\n` : ''}${topColors.map(([h], i) => `  --palette-${i + 1}: ${h};`).join('\n')}\n}`;
+      copyText(css, cssBtn, 'Copy CSS Tokens');
+    });
+    jsonBtn.addEventListener('click', () => {
+      const out = { url: location.origin, pageBg, bodyText, linkColor, fonts: Object.fromEntries(Array.from(fontsMap.entries()).map(([k, v]) => [k, Array.from(v)])), hierarchy, buttons, hoverRules, palette: topColors.map(([hex, count]) => ({ hex, count })) };
+      copyText(JSON.stringify(out, null, 2), jsonBtn, 'Copy JSON');
+    });
+    exportRow.appendChild(cssBtn);
+    exportRow.appendChild(jsonBtn);
+    body.appendChild(exportRow);
+  }
+
   chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     if (msg?.type !== 'SNAP_DEVKIT_TOOL') return false;
     switch (msg.tool) {
-      case 'palette': runPalette(); break;
+      case 'palette':
+      case 'design':
+        runDesignKit();
+        break;
       case 'inspector': runInspector(); break;
       case 'spacing': runSpacing(); break;
       case 'fonts': runFonts(); break;
