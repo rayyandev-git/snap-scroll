@@ -58,7 +58,9 @@ const SnapFocus = (() => {
       reelsDailyLimit: 20,
       musicAsNonProductive: true, // Songs/music count as non-productive dopamine consumption
       customRules: {}, // { [host]: 'productive' | 'neutral' | 'music' | 'distraction' }
-      excludedDomains: [] // Privacy mode: zero tracking on these domains
+      excludedDomains: [], // Privacy mode: zero tracking on these domains
+      dailyGoalMinutes: 180,
+      distractionAlertMinutes: 30
     };
   }
 
@@ -333,6 +335,88 @@ const SnapFocus = (() => {
     } catch {}
   }
 
+  async function getPeriodStats(daysCount = 1) {
+    const days = await getRecentDays(Math.max(1, Math.min(90, daysCount)));
+    const agg = emptyDay(days[days.length - 1]?.date || todayKey());
+    agg.daysCount = days.length;
+    agg.domains = {};
+    agg.youtubeLogs = [];
+    agg.transitions = [];
+    agg.reelLogs = [];
+    const ytMap = new Map();
+    const reelMap = new Map();
+
+    for (const d of days) {
+      agg.productiveSec += d.productiveSec || 0;
+      agg.neutralSec += d.neutralSec || 0;
+      agg.musicSec += d.musicSec || 0;
+      agg.distractionSec += d.distractionSec || 0;
+      agg.chatSec += d.chatSec || 0;
+      agg.reelsCount += d.reelsCount || 0;
+      agg.shortsCount += d.shortsCount || 0;
+      agg.switches += d.switches || 0;
+      agg.activeTabs = d.activeTabs || agg.activeTabs;
+      agg.inactiveTabs = d.inactiveTabs || agg.inactiveTabs;
+
+      Object.entries(d.domains || {}).forEach(([host, info]) => {
+        if (!agg.domains[host]) agg.domains[host] = { sec: 0, category: info.category || 'neutral', title: host };
+        agg.domains[host].sec += info.sec || 0;
+        agg.domains[host].category = info.category || agg.domains[host].category;
+      });
+
+      (d.youtubeLogs || []).forEach((y) => {
+        if (!ytMap.has(y.id)) ytMap.set(y.id, { ...y });
+        else {
+          const prev = ytMap.get(y.id);
+          prev.watchedSec = (prev.watchedSec || 0) + (y.watchedSec || 0);
+          prev.ts = Math.max(prev.ts || 0, y.ts || 0);
+        }
+      });
+
+      (d.reelLogs || []).forEach((r) => {
+        const key = `${r.platform || 'ig'}_${r.id}`;
+        if (!reelMap.has(key)) reelMap.set(key, { ...r });
+        else {
+          const prev = reelMap.get(key);
+          prev.watchedSec = (prev.watchedSec || 0) + (r.watchedSec || 0);
+          prev.replays = (prev.replays || 0) + (r.replays || 0);
+          prev.views = Math.max(1, prev.views || 1) + Math.max(1, r.views || 1);
+          prev.lastSeenTs = Math.max(prev.lastSeenTs || 0, r.lastSeenTs || 0);
+        }
+      });
+
+      (d.transitions || []).forEach((t) => agg.transitions.push(t));
+    }
+
+    agg.youtubeLogs = Array.from(ytMap.values()).sort((a, b) => (b.ts || 0) - (a.ts || 0)).slice(0, 40);
+    agg.reelLogs = Array.from(reelMap.values()).sort((a, b) => (b.lastSeenTs || 0) - (a.lastSeenTs || 0)).slice(0, 60);
+    agg.transitions = agg.transitions.sort((a, b) => (b.ts || 0) - (a.ts || 0)).slice(0, 25);
+    return agg;
+  }
+
+  async function getCalendarMatrix(year, month) {
+    const first = new Date(year, month, 1);
+    const startWeekday = first.getDay();
+    const daysInMonth = new Date(year, month + 1, 0).getDate();
+    const pad = (n) => String(n).padStart(2, '0');
+    const keys = [];
+    for (let d = 1; d <= daysInMonth; d++) {
+      keys.push(`focusDay_${year}-${pad(month + 1)}-${pad(d)}`);
+    }
+    let stored = {};
+    try { stored = await chrome.storage.local.get(keys); } catch {}
+    const cells = [];
+    for (let i = 0; i < startWeekday; i++) cells.push({ empty: true });
+    for (let d = 1; d <= daysInMonth; d++) {
+      const dateStr = `${year}-${pad(month + 1)}-${pad(d)}`;
+      const rec = stored[`focusDay_${dateStr}`];
+      const tot = rec ? (rec.productiveSec || 0) + (rec.neutralSec || 0) + (rec.musicSec || 0) + (rec.distractionSec || 0) : 0;
+      const sc = rec && tot >= 10 ? computeScore(rec) : { score: 0, cls: 'none' };
+      cells.push({ empty: false, date: dateStr, dayNum: d, totalSec: tot, score: sc.score, cls: sc.cls });
+    }
+    return cells;
+  }
+
   return {
     todayKey,
     emptyDay,
@@ -352,6 +436,8 @@ const SnapFocus = (() => {
     saveDayData,
     clearToday,
     getRecentDays,
+    getPeriodStats,
+    getCalendarMatrix,
     computeStreak,
     pruneOldDays
   };

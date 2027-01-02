@@ -3943,6 +3943,61 @@
   let focusLiveBaseSec = 0;
   let focusLiveSyncTs = Date.now();
   let focusLiveEnabled = true;
+  let focusPeriodDays = 1;
+  let pomoTimer = null;
+  let pomoSecLeft = 25 * 60;
+  let pomoMode = 'idle'; // 'idle' | 'work' | 'break'
+
+  function updatePomoBtn() {
+    const btn = $('pomoBtn');
+    if (!btn) return;
+    const m = String(Math.floor(pomoSecLeft / 60)).padStart(2, '0');
+    const s = String(pomoSecLeft % 60).padStart(2, '0');
+    if (pomoMode === 'idle') {
+      btn.textContent = '🍅 25:00';
+      btn.classList.remove('running');
+    } else if (pomoMode === 'work') {
+      btn.textContent = `🍅 ${m}:${s}`;
+      btn.classList.add('running');
+    } else {
+      btn.textContent = `☕ ${m}:${s}`;
+      btn.classList.add('running');
+    }
+  }
+
+  function togglePomodoro() {
+    if (pomoMode !== 'idle') {
+      clearInterval(pomoTimer);
+      pomoTimer = null;
+      pomoMode = 'idle';
+      pomoSecLeft = 25 * 60;
+      updatePomoBtn();
+      showToast('Pomodoro stopped');
+      return;
+    }
+    pomoMode = 'work';
+    pomoSecLeft = 25 * 60;
+    updatePomoBtn();
+    showToast('Focus session started (25m)');
+    pomoTimer = setInterval(() => {
+      pomoSecLeft = Math.max(0, pomoSecLeft - 1);
+      updatePomoBtn();
+      if (pomoSecLeft === 0) {
+        if (pomoMode === 'work') {
+          pomoMode = 'break';
+          pomoSecLeft = 5 * 60;
+          showToast('25m complete! Take a 5m break.');
+        } else {
+          clearInterval(pomoTimer);
+          pomoTimer = null;
+          pomoMode = 'idle';
+          pomoSecLeft = 25 * 60;
+          showToast('Break finished — ready for next sprint!');
+        }
+        updatePomoBtn();
+      }
+    }, 1000);
+  }
 
   function formatFocusClock(totalSec) {
     const s = Math.max(0, Math.floor(totalSec || 0));
@@ -3989,8 +4044,13 @@
 
   async function refreshFocusDashboard(forceTick = false) {
     if (typeof SnapFocus === 'undefined') return;
-    if (forceTick) await pingFocusTick();
-    const [cfg, day] = await Promise.all([SnapFocus.getConfig(), SnapFocus.getDayData()]);
+    if (forceTick && focusPeriodDays === 1) await pingFocusTick();
+    const [cfg, day] = await Promise.all([
+      SnapFocus.getConfig(),
+      focusPeriodDays > 1 && typeof SnapFocus.getPeriodStats === 'function'
+        ? SnapFocus.getPeriodStats(focusPeriodDays)
+        : SnapFocus.getDayData()
+    ]);
     const { score, grade, cls } = SnapFocus.computeScore(day);
 
     // Sync live HH:MM:SS timer
@@ -4023,6 +4083,23 @@
     $('flNeut').textContent = SnapFocus.formatDuration(n);
     if ($('flMusic')) $('flMusic').textContent = SnapFocus.formatDuration(m);
     $('flDist').textContent = SnapFocus.formatDuration(d);
+
+    // Daily Screen-Time Goal & Soft Distraction Alert
+    const goalMin = (cfg.dailyGoalMinutes || 180) * focusPeriodDays;
+    const totMin = Math.round((p + n + m + d) / 60);
+    const goalPct = Math.min(100, Math.round((totMin / Math.max(1, goalMin)) * 100));
+    if ($('focusGoalLabel')) {
+      const pLbl = focusPeriodDays === 1 ? 'Daily' : focusPeriodDays === 7 ? 'Weekly' : 'Monthly';
+      $('focusGoalLabel').textContent = `${pLbl} Goal: ${SnapFocus.formatDuration(p + n + m + d)} / ${SnapFocus.formatDuration(goalMin * 60)} (${goalPct}%)`;
+    }
+    if ($('focusGoalFill')) gsap.to($('focusGoalFill'), { width: `${goalPct}%`, duration: 0.35, ease: 'power2.out' });
+    const distMin = Math.round((m + d) / 60);
+    const alertMin = (cfg.distractionAlertMinutes || 30) * focusPeriodDays;
+    if ($('focusAlertBadge')) {
+      const showAlert = distMin >= alertMin;
+      $('focusAlertBadge').style.display = showAlert ? 'inline-block' : 'none';
+      if (showAlert) $('focusAlertBadge').textContent = `⚠ ${distMin}m non-productive`;
+    }
 
     // Separate YouTube Ranking Card
     if (typeof SnapFocus.computeYouTubeRanking === 'function' && $('ytRankScore')) {
@@ -4245,6 +4322,28 @@
       });
     }
 
+    // Focus History Calendar (Current Month)
+    const calEl = $('focusCalGrid');
+    if (calEl && typeof SnapFocus.getCalendarMatrix === 'function') {
+      const now = new Date();
+      const todayStr = SnapFocus.todayKey();
+      const cells = await SnapFocus.getCalendarMatrix(now.getFullYear(), now.getMonth());
+      calEl.innerHTML = ['S', 'M', 'T', 'W', 'T', 'F', 'S'].map((l) => `<div class="fc-head">${l}</div>`).join('');
+      cells.forEach((c) => {
+        const el = document.createElement('div');
+        if (c.empty) {
+          el.className = 'fc-cell empty';
+        } else {
+          el.className = `fc-cell ${c.cls !== 'none' ? c.cls : ''}${c.date === todayStr ? ' today' : ''}`;
+          el.textContent = String(c.dayNum);
+          el.title = c.totalSec > 0
+            ? `${c.date}: Score ${c.score} (${SnapFocus.formatDuration(c.totalSec)})`
+            : `${c.date}: No activity`;
+        }
+        calEl.appendChild(el);
+      });
+    }
+
     // Custom Site Rules List
     const rulesEl = $('focusRulesList');
     if (rulesEl) {
@@ -4323,6 +4422,22 @@
         showToast(scope === 'window' ? 'Tracking this window only' : 'Tracking entire browser');
       });
     });
+    document.querySelectorAll('#focusPeriodSeg .scope-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        focusPeriodDays = Number(btn.dataset.days) || 1;
+        document.querySelectorAll('#focusPeriodSeg .scope-btn').forEach((b) => b.classList.toggle('active', b === btn));
+        refreshFocusDashboard(false);
+      });
+    });
+    document.querySelectorAll('#focusTrendTabs .scope-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const tab = btn.dataset.ttab;
+        document.querySelectorAll('#focusTrendTabs .scope-btn').forEach((b) => b.classList.toggle('active', b === btn));
+        if ($('focusTrendBars')) $('focusTrendBars').style.display = tab === 'bars' ? 'grid' : 'none';
+        if ($('focusCalGrid')) $('focusCalGrid').style.display = tab === 'cal' ? 'grid' : 'none';
+      });
+    });
+    $('pomoBtn')?.addEventListener('click', togglePomodoro);
     $('focusRefreshBtn').addEventListener('click', () => {
       refreshFocusDashboard(true);
       showToast('Focus stats refreshed');

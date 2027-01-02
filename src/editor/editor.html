@@ -587,7 +587,7 @@
                   <strong id="focusLiveTimer">00:00:00</strong>
                 </div>
               </div>
-              <p id="focusSubText">100% local on-device tracking — zero data leaves your browser.</p>
+              <p id="focusSubText">100% local on-device tracking — score reflects your custom rules.</p>
               <div class="focus-dist-bar">
                 <div class="fd-seg prod" id="fdProd"></div>
                 <div class="fd-seg neut" id="fdNeut"></div>
@@ -600,15 +600,26 @@
                 <span><i class="lg-dot music"></i>Music <strong id="flMusic">0s</strong></span>
                 <span><i class="lg-dot dist"></i>Timepass <strong id="flDist">0s</strong></span>
               </div>
+              <div class="focus-goal-row">
+                <span id="focusGoalLabel">Daily Goal: 0m / 3h</span>
+                <span class="focus-alert-badge" id="focusAlertBadge" style="display:none">Distraction alert</span>
+                <div class="focus-goal-track"><i id="focusGoalFill"></i></div>
+              </div>
             </div>
           </div>
 
           <div class="fh-controls">
+            <div class="scope-seg" id="focusPeriodSeg">
+              <button class="scope-btn active" data-days="1">Daily</button>
+              <button class="scope-btn" data-days="7">Weekly</button>
+              <button class="scope-btn" data-days="30">Monthly</button>
+            </div>
             <div class="scope-seg" id="focusScopeSeg">
               <button class="scope-btn active" data-scope="browser">Entire Browser</button>
               <button class="scope-btn" data-scope="window">This Window</button>
             </div>
             <div class="fh-btn-row">
+              <button class="btn ghost sm pomo-btn" id="pomoBtn" title="Start 25-minute Pomodoro Focus Session">🍅 25:00</button>
               <button class="btn primary sm" id="focusToggleBtn">Tracking ON</button>
               <button class="btn ghost sm" id="focusRefreshBtn">↻</button>
               <button class="btn danger-ghost sm" id="focusResetBtn">Reset Today</button>
@@ -686,10 +697,14 @@
           <div class="focus-right-stack">
             <section class="st-panel">
               <div class="fpanel-head">
-                <h3>7-Day Focus Trend</h3>
+                <div class="scope-seg" id="focusTrendTabs">
+                  <button class="scope-btn active" data-ttab="bars">7-Day</button>
+                  <button class="scope-btn" data-ttab="cal">Calendar</button>
+                </div>
                 <span class="streak-pill" id="focusStreakBadge">🔥 0d streak</span>
               </div>
               <div class="focus-trend-bars" id="focusTrendBars"></div>
+              <div class="focus-cal-grid" id="focusCalGrid" style="display:none"></div>
             </section>
             <section class="st-panel">
               <h3>Boredom &amp; Switch Flow</h3>
