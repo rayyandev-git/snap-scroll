@@ -200,6 +200,40 @@
     if (unpinnedStickyEls.length > 0) return;
     const vh = window.innerHeight || 800;
     const vw = window.innerWidth || 1200;
+
+    // 1. Handle GSAP ScrollTrigger .pin-spacer wrappers (used by ScrollSmoother, Framer, Webflow, AI sites)
+    const pinSpacers = document.querySelectorAll('.pin-spacer, [class*="pin-spacer"]');
+    for (let i = 0; i < pinSpacers.length; i++) {
+      const spacer = pinSpacers[i];
+      if (!spacer || spacer.nodeType !== 1) continue;
+      const child = spacer.firstElementChild;
+      if (!child) continue;
+      const cr = child.getBoundingClientRect();
+      unpinnedStickyEls.push({
+        el: child,
+        prevPosition: child.style.position,
+        prevTop: child.style.top,
+        prevLeft: child.style.left,
+        prevWidth: child.style.width,
+        prevMaxWidth: child.style.maxWidth,
+        prevTransform: child.style.transform,
+        parent: spacer,
+        prevParentHeight: spacer.style.height,
+        prevParentMinHeight: spacer.style.minHeight,
+        prevParentPaddingBottom: spacer.style.paddingBottom,
+        prevParentPaddingTop: spacer.style.paddingTop
+      });
+      spacer.style.height = 'auto';
+      spacer.style.minHeight = '0px';
+      spacer.style.paddingTop = '0px';
+      spacer.style.paddingBottom = '0px';
+      child.style.position = 'relative';
+      child.style.top = 'auto';
+      child.style.left = 'auto';
+      if (cr.width > 0 && cr.width < vw) child.style.width = '100%';
+    }
+
+    // 2. Handle CSS position: sticky tall scroll-story wrappers
     const all = document.querySelectorAll('*');
     for (let i = 0; i < all.length; i++) {
       const el = all[i];
@@ -210,8 +244,6 @@
       const cs = window.getComputedStyle(el);
       if (cs.position !== 'sticky') continue;
       const r = el.getBoundingClientRect();
-      // Large sticky/pinned scroll-story sections (e.g. "How a project actually moves", color-change slabs)
-      // Unpinning them during full-page capture renders each section EXACTLY ONCE instead of repeating 3x!
       const isPinnedSection = r.height >= Math.min(260, vh * 0.42) && r.width >= vw * 0.45;
       if (!isPinnedSection) continue;
       const parent = el.parentElement;
@@ -227,7 +259,6 @@
       });
       el.style.position = 'relative';
       el.style.top = 'auto';
-      // Collapse artificial scroll-scrub runway height so no giant empty gap remains after the section!
       if (isTallWrapper) {
         parent.style.height = 'auto';
         parent.style.minHeight = '0px';
@@ -240,9 +271,15 @@
       try {
         item.el.style.position = item.prevPosition;
         item.el.style.top = item.prevTop;
+        if (item.prevLeft !== undefined) item.el.style.left = item.prevLeft;
+        if (item.prevWidth !== undefined) item.el.style.width = item.prevWidth;
+        if (item.prevMaxWidth !== undefined) item.el.style.maxWidth = item.prevMaxWidth;
+        if (item.prevTransform !== undefined) item.el.style.transform = item.prevTransform;
         if (item.parent) {
           item.parent.style.height = item.prevParentHeight;
           item.parent.style.minHeight = item.prevParentMinHeight;
+          if (item.prevParentPaddingBottom !== undefined) item.parent.style.paddingBottom = item.prevParentPaddingBottom;
+          if (item.prevParentPaddingTop !== undefined) item.parent.style.paddingTop = item.prevParentPaddingTop;
         }
       } catch {}
     }
