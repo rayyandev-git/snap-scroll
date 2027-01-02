@@ -57,8 +57,18 @@ const SnapFocus = (() => {
       targetWindowId: null,
       reelsDailyLimit: 20,
       musicAsNonProductive: true, // Songs/music count as non-productive dopamine consumption
-      customRules: {} // { [host]: 'productive' | 'neutral' | 'music' | 'distraction' }
+      customRules: {}, // { [host]: 'productive' | 'neutral' | 'music' | 'distraction' }
+      excludedDomains: [] // Privacy mode: zero tracking on these domains
     };
+  }
+
+  function isExcludedHost(host, excludedDomains = []) {
+    if (!host || !Array.isArray(excludedDomains) || excludedDomains.length === 0) return false;
+    const h = String(host).toLowerCase().replace(/^www\./, '');
+    return excludedDomains.some((d) => {
+      const clean = String(d || '').toLowerCase().replace(/^https?:\/\//, '').replace(/^www\./, '').split('/')[0].trim();
+      return clean && (h === clean || h.endsWith('.' + clean));
+    });
   }
 
   function emptyDay(dateStr = todayKey()) {
@@ -328,6 +338,7 @@ const SnapFocus = (() => {
     emptyDay,
     cleanHost,
     classifyDomain,
+    isExcludedHost,
     classifyMediaContent,
     classifyYouTubeTitle,
     rateReelEntry,

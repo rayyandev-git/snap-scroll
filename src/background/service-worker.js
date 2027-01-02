@@ -630,7 +630,7 @@ async function recordFocusTick() {
   }
 
   const host = SnapFocus.cleanHost(activeTab.url);
-  if (!host) {
+  if (!host || SnapFocus.isExcludedHost(host, cfg.excludedDomains)) {
     await SnapFocus.saveDayData(day);
     return;
   }
@@ -689,7 +689,7 @@ async function recordFocusTick() {
 
 // Run lightweight alarm every 30s (MV3 minimum for reliable background wakes)
 chrome.alarms.create('snapFocusTick', { periodInMinutes: 0.5 });
-SnapFocus.pruneOldDays(30).catch(() => {});
+SnapStorage.getSettings().then((s) => SnapFocus.pruneOldDays(Number(s.focusRetentionDays) || 30)).catch(() => {});
 chrome.alarms.onAlarm.addListener((alarm) => {
   if (alarm.name === 'snapFocusTick') {
     recordFocusTick().catch(() => {});
@@ -723,6 +723,11 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     const cfg = await SnapFocus.getConfig();
     if (!cfg.enabled) {
       sendResponse({ ok: true, enabled: false });
+      return;
+    }
+    const senderHost = _sender?.tab?.url ? SnapFocus.cleanHost(_sender.tab.url) : '';
+    if (senderHost && SnapFocus.isExcludedHost(senderHost, cfg.excludedDomains)) {
+      sendResponse({ ok: true, excluded: true });
       return;
     }
     const day = await SnapFocus.getDayData();

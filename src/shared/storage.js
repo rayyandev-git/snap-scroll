@@ -29,7 +29,9 @@ const SnapStorage = (() => {
     pdfFooter: true,        // show Page X of Y footer on multi-page PDFs
     readingTint: false,     // optional warm eye-comfort export tint (default OFF)
     downloadSubfolder: '',  // optional subfolder inside Downloads/ (e.g. 'SnapScroll')
-    copyTextEnabled: true   // lightweight Option A text layer for Copy Text from Image
+    copyTextEnabled: true,  // lightweight Option A text layer for Copy Text from Image
+    historyMaxCaptures: 30, // configurable retention cap (10 | 30 | 50 | 100)
+    focusRetentionDays: 30  // configurable focus log retention (7 | 30 | 90 | 365)
   };
 
   function openDB() {
@@ -96,8 +98,13 @@ const SnapStorage = (() => {
     });
   }
 
-  async function saveCapture(record, maxCaptures = 30) {
+  async function saveCapture(record, maxCaptures = null) {
     const db = await openDB();
+    let cap = maxCaptures;
+    if (!cap) {
+      const s = await getSettings();
+      cap = Math.max(5, Math.min(200, Number(s.historyMaxCaptures) || 30));
+    }
     await new Promise((resolve, reject) => {
       const tx = db.transaction(CAPTURES_STORE, 'readwrite');
       tx.objectStore(CAPTURES_STORE).put(record);
@@ -107,8 +114,8 @@ const SnapStorage = (() => {
     // Keep local IndexedDB bounded on low-end devices without touching UI
     try {
       const all = await listCaptures();
-      if (all.length > maxCaptures) {
-        const toDelete = all.slice(maxCaptures);
+      if (all.length > cap) {
+        const toDelete = all.slice(cap);
         const tx2 = db.transaction(CAPTURES_STORE, 'readwrite');
         const store = tx2.objectStore(CAPTURES_STORE);
         toDelete.forEach((item) => store.delete(item.id));
@@ -247,6 +254,83 @@ const SnapStorage = (() => {
     await chrome.storage.local.set({ colorHistory: [] });
   }
 
+  // Full Local Data Backup / Restore / Complete Wipe (v1.6.0)
+  async function exportAllDataBundle({ includeCaptures = false } = {}) {
+    const allLocal = await chrome.storage.local.get(null);
+    const focusDays = {};
+    Object.keys(allLocal).forEach((k) => {
+      if (k.startsWith('focusDay_')) focusDays[k] = allLocal[k];
+    });
+    const captures = includeCaptures ? await listCaptures() : [];
+    return {
+      schema: 'snapscroll-backup',
+      version: 1,
+      exportedAt: Date.now(),
+      settings: allLocal.settings || { ...DEFAULT_SETTINGS },
+      colorHistory: Array.isArray(allLocal.colorHistory) ? allLocal.colorHistory : [],
+      focusConfig: allLocal.focusConfig || null,
+      focusDays,
+      captures
+    };
+  }
+
+  async function importAllDataBundle(bundle, mode = 'merge') {
+    if (!bundle || bundle.schema !== 'snapscroll-backup') {
+      throw new Error('Invalid SnapScroll backup file.');
+    }
+    if (mode === 'replace') {
+      await clearAllCaptures();
+      await chrome.storage.local.clear();
+    }
+    const patch = {};
+    if (bundle.settings && typeof bundle.settings === 'object') {
+      patch.settings = mode === 'replace'
+        ? { ...DEFAULT_SETTINGS, ...bundle.settings }
+        : { ...(await getSettings()), ...bundle.settings };
+    }
+    if (Array.isArray(bundle.colorHistory)) {
+      if (mode === 'replace') {
+        patch.colorHistory = bundle.colorHistory.slice(0, 50);
+      } else {
+        const cur = await getColorHistory();
+        const seen = new Set(cur.map((c) => c.id));
+        patch.colorHistory = [...cur, ...bundle.colorHistory.filter((c) => !seen.has(c.id))].slice(0, 50);
+      }
+    }
+    if (bundle.focusConfig && typeof bundle.focusConfig === 'object') {
+      patch.focusConfig = bundle.focusConfig;
+    }
+    if (bundle.focusDays && typeof bundle.focusDays === 'object') {
+      Object.entries(bundle.focusDays).forEach(([k, v]) => {
+        if (k.startsWith('focusDay_') && v && typeof v === 'object') patch[k] = v;
+      });
+    }
+    if (Object.keys(patch).length > 0) {
+      await chrome.storage.local.set(patch);
+    }
+    let capturesRestored = 0;
+    if (Array.isArray(bundle.captures) && bundle.captures.length > 0) {
+      const db = await openDB();
+      await new Promise((resolve, reject) => {
+        const tx = db.transaction(CAPTURES_STORE, 'readwrite');
+        const store = tx.objectStore(CAPTURES_STORE);
+        bundle.captures.forEach((rec) => {
+          if (rec && rec.id) { store.put(rec); capturesRestored++; }
+        });
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+      });
+    }
+    return { ok: true, focusDaysRestored: Object.keys(bundle.focusDays || {}).length, capturesRestored };
+  }
+
+  async function deleteAllExtensionData() {
+    await clearAllCaptures();
+    await clearAllTempSessions();
+    await chrome.storage.local.clear();
+    return { ok: true };
+  }
+
   function sanitizeFilename(str) {
     return (str || 'snapscroll')
       .replace(/[<>:"/\\|?*\x00-\x1F]/g, '')
@@ -312,6 +396,9 @@ const SnapStorage = (() => {
     addColorEntry,
     deleteColorEntry,
     clearColorHistory,
+    exportAllDataBundle,
+    importAllDataBundle,
+    deleteAllExtensionData,
     formatFilename,
     formatBytes,
     formatTimeAgo

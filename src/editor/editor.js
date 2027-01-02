@@ -3639,10 +3639,133 @@
     }
   }
 
+  async function renderPrivacyAndRetentionControls() {
+    const s = await SnapStorage.getSettings();
+    if ($('retCapturesSelect')) $('retCapturesSelect').value = String(s.historyMaxCaptures || 30);
+    if ($('retFocusDaysSelect')) $('retFocusDaysSelect').value = String(s.focusRetentionDays || 30);
+    const listEl = $('excludeDomainsList');
+    if (listEl && typeof SnapFocus !== 'undefined') {
+      const cfg = await SnapFocus.getConfig();
+      const domains = Array.isArray(cfg.excludedDomains) ? cfg.excludedDomains : [];
+      listEl.innerHTML = '';
+      if (domains.length === 0) {
+        listEl.innerHTML = '<span class="st-sub-note" style="margin:0">No excluded domains — tracking applies everywhere.</span>';
+      } else {
+        domains.forEach((dom) => {
+          const chip = document.createElement('span');
+          chip.className = 'ex-chip';
+          chip.innerHTML = `<span>${dom}</span><button type="button" title="Remove">×</button>`;
+          chip.querySelector('button').addEventListener('click', async () => {
+            const cur = await SnapFocus.getConfig();
+            const next = (cur.excludedDomains || []).filter((d) => d !== dom);
+            await SnapFocus.saveConfig({ excludedDomains: next });
+            renderPrivacyAndRetentionControls();
+            showToast(`Removed ${dom} from exclude list`);
+          });
+          listEl.appendChild(chip);
+        });
+      }
+    }
+  }
+
   function bindStorageEvents() {
     $('storageRefreshBtn').addEventListener('click', () => {
       refreshStorageDashboard();
+      renderPrivacyAndRetentionControls();
       showToast('Metrics refreshed');
+    });
+    renderPrivacyAndRetentionControls().catch(() => {});
+
+    // Backup Export (optional AES-GCM encryption)
+    $('bkExportBtn')?.addEventListener('click', async () => {
+      try {
+        const includeCaptures = !!$('bkIncludeCaptures')?.checked;
+        const pass = ($('bkPassphrase')?.value || '').trim();
+        const raw = await SnapStorage.exportAllDataBundle({ includeCaptures });
+        const payload = pass ? await SnapCrypto.encryptJson(raw, pass) : raw;
+        const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        const d = new Date().toISOString().slice(0, 10);
+        a.download = `snapscroll-backup-${d}${pass ? '-encrypted' : ''}.json`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1500);
+        showToast(pass ? 'Encrypted backup exported!' : 'Backup exported!');
+      } catch (err) {
+        showToast(err?.message || 'Backup export failed', true);
+      }
+    });
+
+    // Backup Import (auto-detects encrypted AES-GCM bundles)
+    $('bkImportBtn')?.addEventListener('click', () => $('bkImportInput')?.click());
+    $('bkImportInput')?.addEventListener('change', async (e) => {
+      const file = e.target.files?.[0];
+      e.target.value = '';
+      if (!file) return;
+      try {
+        const text = await file.text();
+        let parsed = JSON.parse(text);
+        if (SnapCrypto.isEncryptedBundle(parsed)) {
+          const pass = ($('bkPassphrase')?.value || '').trim();
+          if (!pass) {
+            showToast('Enter passphrase in the box above first!', true);
+            $('bkPassphrase')?.focus();
+            return;
+          }
+          parsed = await SnapCrypto.decryptJson(parsed, pass);
+        }
+        const res = await SnapStorage.importAllDataBundle(parsed, 'merge');
+        settings = await SnapStorage.getSettings();
+        setTheme(settings.theme);
+        refreshStorageDashboard();
+        renderPrivacyAndRetentionControls();
+        showToast(`Restored ${res.focusDaysRestored} focus days & ${res.capturesRestored} captures!`);
+      } catch (err) {
+        showToast(err?.message || 'Invalid backup file', true);
+      }
+    });
+
+    // Total wipe (2-step confirm)
+    $('bkWipeAllBtn')?.addEventListener('click', async () => {
+      if (!confirm('Delete ALL SnapScroll data (captures, focus logs, colors & settings)?')) return;
+      if (!confirm('This cannot be undone. Proceed with complete local cleanup?')) return;
+      await SnapStorage.deleteAllExtensionData();
+      settings = await SnapStorage.getSettings();
+      refreshStorageDashboard();
+      renderPrivacyAndRetentionControls();
+      showToast('All local extension data deleted');
+    });
+
+    // Retention selectors
+    $('retCapturesSelect')?.addEventListener('change', async (e) => {
+      settings = await SnapStorage.saveSettings({ historyMaxCaptures: Number(e.target.value) || 30 });
+      showToast(`History cap set to ${settings.historyMaxCaptures} captures`);
+    });
+    $('retFocusDaysSelect')?.addEventListener('change', async (e) => {
+      const days = Number(e.target.value) || 30;
+      settings = await SnapStorage.saveSettings({ focusRetentionDays: days });
+      await SnapFocus.pruneOldDays(days);
+      refreshStorageDashboard();
+      showToast(`Focus retention set to ${days} days`);
+    });
+
+    // Privacy Mode: Exclude domains from Focus tracking
+    $('excludeDomainForm')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const raw = ($('excludeDomainInput')?.value || '').trim().toLowerCase().replace(/^https?:\/\//, '').replace(/^www\./, '').split('/')[0];
+      if (!raw || !raw.includes('.')) {
+        showToast('Enter a valid domain (e.g. bank.com)', true);
+        return;
+      }
+      const cfg = await SnapFocus.getConfig();
+      const next = Array.from(new Set([...(cfg.excludedDomains || []), raw]));
+      await SnapFocus.saveConfig({ excludedDomains: next });
+      $('excludeDomainInput').value = '';
+      renderPrivacyAndRetentionControls();
+      showToast(`Privacy Mode: excluding ${raw}`);
     });
     const cleanTemps = async () => {
       await SnapStorage.clearAllTempSessions();
