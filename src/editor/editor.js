@@ -27,6 +27,7 @@
   // Browser Mockup Frame state
   const frameCfg = {
     enabled: false,
+    device: 'browser', // 'browser' | 'macbook' | 'desktop' | 'tablet' | 'mobile'
     grad: 'light',
     padding: 56,
     radius: 14,
@@ -37,6 +38,7 @@
     footer: '',
     bgImg: null
   };
+  let exportScale = 1;
 
   // Sticker & Smart Snap Guide state
   let activeSticker = '✅';
@@ -451,7 +453,19 @@
       ictx.restore();
     }
 
-    if (!frameCfg.enabled) return inner;
+    if (!frameCfg.enabled) {
+      if (exportScale > 1 && exportScale <= 3) {
+        const sc = document.createElement('canvas');
+        sc.width = Math.round(inner.width * exportScale);
+        sc.height = Math.round(inner.height * exportScale);
+        const sctx = sc.getContext('2d');
+        sctx.imageSmoothingEnabled = true;
+        sctx.imageSmoothingQuality = 'high';
+        sctx.drawImage(inner, 0, 0, sc.width, sc.height);
+        return sc;
+      }
+      return inner;
+    }
 
     const pad = frameCfg.padding;
     const rad = frameCfg.radius;
@@ -559,6 +573,80 @@
 
     ctx.drawImage(inner, wx, wy + headerH);
     ctx.restore();
+
+    // Phase 4 (v1.9.0): Vector Device Mockup Bezels (MacBook / Desktop / Tablet / Mobile)
+    const dev = frameCfg.device || 'browser';
+    if (dev !== 'browser') {
+      ctx.save();
+      if (dev === 'macbook') {
+        const bz = Math.max(10, Math.round(ww * 0.012));
+        ctx.strokeStyle = '#18181b';
+        ctx.lineWidth = bz;
+        roundRectPath(ctx, wx - bz / 2, wy - bz / 2, ww + bz, wh + bz, rad + 4);
+        ctx.stroke();
+        // Laptop base deck
+        const baseW = ww + bz * 10;
+        const baseH = Math.max(14, Math.round(ww * 0.022));
+        const baseX = wx + ww / 2 - baseW / 2;
+        const baseY = wy + wh + bz / 2;
+        ctx.fillStyle = '#d4d4d8';
+        roundRectPath(ctx, baseX, baseY, baseW, baseH, Math.round(baseH / 2));
+        ctx.fill();
+        ctx.fillStyle = '#71717a';
+        roundRectPath(ctx, wx + ww / 2 - Math.round(ww * 0.08), baseY + 2, Math.round(ww * 0.16), Math.max(4, Math.round(baseH * 0.3)), 3);
+        ctx.fill();
+      } else if (dev === 'desktop') {
+        const bz = Math.max(14, Math.round(ww * 0.018));
+        ctx.strokeStyle = '#18181b';
+        ctx.lineWidth = bz;
+        roundRectPath(ctx, wx - bz / 2, wy - bz / 2, ww + bz, wh + bz, rad + 4);
+        ctx.stroke();
+        // Monitor stand neck + foot
+        const neckW = Math.round(ww * 0.14);
+        const neckH = Math.round(ww * 0.065);
+        ctx.fillStyle = '#a1a1aa';
+        ctx.fillRect(wx + ww / 2 - neckW / 2, wy + wh + bz / 2, neckW, neckH);
+        const footW = Math.round(ww * 0.28);
+        const footH = Math.max(8, Math.round(ww * 0.014));
+        ctx.fillStyle = '#d4d4d8';
+        roundRectPath(ctx, wx + ww / 2 - footW / 2, wy + wh + bz / 2 + neckH - 2, footW, footH, 5);
+        ctx.fill();
+      } else if (dev === 'tablet') {
+        const bz = Math.max(18, Math.round(ww * 0.026));
+        ctx.strokeStyle = '#18181b';
+        ctx.lineWidth = bz;
+        roundRectPath(ctx, wx - bz / 2, wy - bz / 2, ww + bz, wh + bz, Math.max(22, rad + 12));
+        ctx.stroke();
+        ctx.fillStyle = '#3f3f46';
+        ctx.beginPath();
+        ctx.arc(wx + ww / 2, wy - bz / 2, Math.max(3, Math.round(bz * 0.18)), 0, Math.PI * 2);
+        ctx.fill();
+      } else if (dev === 'mobile') {
+        const bz = Math.max(16, Math.round(ww * 0.032));
+        ctx.strokeStyle = '#09090b';
+        ctx.lineWidth = bz;
+        roundRectPath(ctx, wx - bz / 2, wy - bz / 2, ww + bz, wh + bz, Math.max(28, rad + 18));
+        ctx.stroke();
+        // Dynamic Island notch
+        const nw = Math.max(54, Math.round(ww * 0.24));
+        const nh = Math.max(14, Math.round(bz * 0.72));
+        ctx.fillStyle = '#09090b';
+        roundRectPath(ctx, wx + ww / 2 - nw / 2, wy + 6, nw, nh, Math.round(nh / 2));
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+
+    if (exportScale > 1 && exportScale <= 3) {
+      const sc = document.createElement('canvas');
+      sc.width = Math.round(out.width * exportScale);
+      sc.height = Math.round(out.height * exportScale);
+      const sctx = sc.getContext('2d');
+      sctx.imageSmoothingEnabled = true;
+      sctx.imageSmoothingQuality = 'high';
+      sctx.drawImage(out, 0, 0, sc.width, sc.height);
+      return sc;
+    }
     return out;
   }
 
@@ -4629,6 +4717,42 @@
     if ($('diffCloseBtn')) $('diffCloseBtn').addEventListener('click', () => ($('diffModal').style.display = 'none'));
     if ($('diffModal')) $('diffModal').addEventListener('click', (e) => { if (e.target === $('diffModal')) $('diffModal').style.display = 'none'; });
     $('bulkPdfBtn').addEventListener('click', exportCombinedPdf);
+    $('bulkExportPngBtn')?.addEventListener('click', async () => {
+      const ids = Array.from(selectedHistoryIds);
+      if (ids.length === 0) return;
+      showToast(`Exporting ${ids.length} screenshots...`);
+      let ok = 0;
+      for (const id of ids) {
+        const rec = await SnapStorage.getCapture(id);
+        if (!rec || !rec.dataUrl) continue;
+        const base = cleanFileBase(rec.title || 'capture');
+        const filename = `${base}.png`;
+        try {
+          await safeDownload(rec.dataUrl, filename);
+          ok++;
+        } catch {}
+      }
+      showToast(`Batch exported ${ok} / ${ids.length} screenshots!`);
+    });
+    document.querySelectorAll('#frameDevices .fp-pill').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        frameCfg.device = btn.dataset.device || 'browser';
+        document.querySelectorAll('#frameDevices .fp-pill').forEach((b) => b.classList.toggle('active', b === btn));
+        if (!frameCfg.enabled) {
+          frameCfg.enabled = true;
+          setSwitchUI($('frameEnableSwitch'), true);
+        }
+        renderOverlay();
+      });
+    });
+    document.querySelectorAll('#exportScaleRow [data-scale]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        exportScale = Number(btn.dataset.scale) || 1;
+        document.querySelectorAll('#exportScaleRow [data-scale]').forEach((b) => b.classList.toggle('active', b === btn));
+        showToast(`Export scale set to ${exportScale}×`);
+      });
+    });
     $('bulkClearBtn').addEventListener('click', () => {
       selectedHistoryIds.clear();
       renderHistory($('historySearch').value);

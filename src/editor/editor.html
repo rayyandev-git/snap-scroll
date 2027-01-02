@@ -76,6 +76,15 @@
           </button>
           <button class="btn primary chev" id="exportMenuBtn" aria-label="More export formats">▾</button>
           <div class="export-menu" id="exportMenu" style="display:none">
+            <div class="exp-scale-row" id="exportScaleRow">
+              <span>Scale</span>
+              <div class="exp-scale-pills">
+                <button type="button" class="active" data-scale="1">1×</button>
+                <button type="button" data-scale="2">2×</button>
+                <button type="button" data-scale="3">3×</button>
+              </div>
+            </div>
+            <div class="menu-sep"></div>
             <button data-export="png">PNG <small>Lossless image</small></button>
             <button data-export="jpeg">JPEG <small>Compact photo</small></button>
             <button data-export="webp">WebP <small>Modern web</small></button>
@@ -285,6 +294,16 @@
           </div>
         </div>
         <div class="fp-section">
+          <span class="fp-label">Device Mockup</span>
+          <div class="fp-pills" id="frameDevices">
+            <button class="fp-pill active" data-device="browser">Browser</button>
+            <button class="fp-pill" data-device="macbook">MacBook</button>
+            <button class="fp-pill" data-device="desktop">Desktop</button>
+            <button class="fp-pill" data-device="tablet">Tablet</button>
+            <button class="fp-pill" data-device="mobile">Mobile</button>
+          </div>
+        </div>
+        <div class="fp-section">
           <span class="fp-label">Platform / Aspect Ratio</span>
           <div class="fp-pills" id="frameAspects">
             <button class="fp-pill active" data-aspect="auto">Auto</button>
@@ -459,6 +478,7 @@
         <button class="btn ghost sm" id="bulkDiffBtn" style="display:none">Diff Compare</button>
         <button class="btn ghost sm" id="bulkMergeHBtn">Merge Side-by-Side</button>
         <button class="btn ghost sm" id="bulkMergeVBtn">Merge Vertically</button>
+        <button class="btn ghost sm" id="bulkExportPngBtn">Batch Export</button>
         <button class="btn primary sm" id="bulkPdfBtn">Export Combined PDF</button>
         <button class="btn ghost sm" id="bulkClearBtn">Clear</button>
       </div>
