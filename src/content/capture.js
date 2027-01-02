@@ -9,6 +9,7 @@
 
   let savedState = null;
   let hiddenStickyEls = [];
+  let hiddenStickySet = new WeakSet();
   let unpinnedStickyEls = [];
   let revealedAnimEls = [];
   let regionCleanup = null;
@@ -124,7 +125,6 @@
   }
 
   function hideFixedAndSticky() {
-    if (hiddenStickyEls.length > 0) return;
     const vh = window.innerHeight || 800;
     const vw = window.innerWidth || 1200;
     const all = document.querySelectorAll('*');
@@ -132,11 +132,12 @@
       const el = all[i];
       if (!el || el.nodeType !== 1) continue;
       if (el.id === '__snapscroll_progress_pill__') continue;
+      if (hiddenStickySet.has(el)) continue;
       const tag = el.tagName;
       if (tag === 'HTML' || tag === 'BODY' || tag === 'MAIN') continue;
       const cs = window.getComputedStyle(el);
       if (cs.position !== 'fixed' && cs.position !== 'sticky') continue;
-      if (cs.visibility === 'hidden' || cs.display === 'none') continue;
+      if (cs.visibility === 'hidden' || cs.display === 'none' || parseFloat(cs.opacity) === 0) continue;
 
       const r = el.getBoundingClientRect();
       // NEVER hide full-screen / large sticky or fixed content sections (e.g. AI/GSAP/Framer pinned sections!)
@@ -144,9 +145,10 @@
       const isFullScreenBackdrop = r.height >= vh * 0.85 && r.width >= vw * 0.85;
       if (isLargeSection || isFullScreenBackdrop) continue;
 
-      // Only hide genuine chrome bars (navbars, headers, footers, floating chat bubbles)
+      // Only hide genuine chrome bars (navbars, headers, footers, floating chat / back-to-top buttons)
       if ((tag === 'SECTION' || tag === 'ARTICLE') && r.height > 140) continue;
 
+      hiddenStickySet.add(el);
       hiddenStickyEls.push({
         el,
         prevVisibility: el.style.visibility,
@@ -255,6 +257,7 @@
       } catch {}
     }
     hiddenStickyEls = [];
+    hiddenStickySet = new WeakSet();
   }
 
   function preparePage(hideScrollbars = true) {
