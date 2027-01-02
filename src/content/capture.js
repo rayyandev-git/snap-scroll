@@ -9,6 +9,7 @@
 
   let savedState = null;
   let hiddenStickyEls = [];
+  let revealedAnimEls = [];
   let regionCleanup = null;
   let progressPill = null;
 
@@ -123,25 +124,73 @@
 
   function hideFixedAndSticky() {
     if (hiddenStickyEls.length > 0) return;
+    const vh = window.innerHeight || 800;
+    const vw = window.innerWidth || 1200;
     const all = document.querySelectorAll('*');
     for (let i = 0; i < all.length; i++) {
       const el = all[i];
       if (!el || el.nodeType !== 1) continue;
+      if (el.id === '__snapscroll_progress_pill__') continue;
       const tag = el.tagName;
-      if (tag === 'HTML' || tag === 'BODY') continue;
+      if (tag === 'HTML' || tag === 'BODY' || tag === 'MAIN') continue;
       const cs = window.getComputedStyle(el);
-      if (cs.position === 'fixed' || cs.position === 'sticky') {
-        if (cs.visibility !== 'hidden' && cs.display !== 'none') {
-          hiddenStickyEls.push({
-            el,
-            prevVisibility: el.style.visibility,
-            prevOpacity: el.style.opacity
-          });
-          el.style.visibility = 'hidden';
-          el.style.opacity = '0';
+      if (cs.position !== 'fixed' && cs.position !== 'sticky') continue;
+      if (cs.visibility === 'hidden' || cs.display === 'none') continue;
+
+      const r = el.getBoundingClientRect();
+      // NEVER hide full-screen / large sticky or fixed content sections (e.g. AI/GSAP/Framer pinned sections!)
+      const isLargeSection = r.height > Math.min(200, vh * 0.28) && r.width > vw * 0.4;
+      const isFullScreenBackdrop = r.height >= vh * 0.85 && r.width >= vw * 0.85;
+      if (isLargeSection || isFullScreenBackdrop) continue;
+
+      // Only hide genuine chrome bars (navbars, headers, footers, floating chat bubbles)
+      if ((tag === 'SECTION' || tag === 'ARTICLE') && r.height > 140) continue;
+
+      hiddenStickyEls.push({
+        el,
+        prevVisibility: el.style.visibility,
+        prevOpacity: el.style.opacity
+      });
+      el.style.visibility = 'hidden';
+      el.style.opacity = '0';
+    }
+  }
+
+  function revealScrollAnimations() {
+    if (revealedAnimEls.length > 0) return;
+    // Detect common scroll-reveal frameworks (AOS, Framer Motion, GSAP ScrollTrigger, Locomotive, CSS reveals)
+    const candidates = document.querySelectorAll(
+      '[data-aos], [data-scroll], [data-reveal], [style*="opacity: 0"], [style*="opacity:0"], main section, article'
+    );
+    for (let i = 0; i < candidates.length; i++) {
+      const el = candidates[i];
+      if (!el || el.nodeType !== 1) continue;
+      if (el.id === '__snapscroll_progress_pill__') continue;
+      const cs = window.getComputedStyle(el);
+      if (cs.display === 'none' || cs.visibility === 'hidden') continue;
+      const op = parseFloat(cs.opacity);
+      if (op < 0.15) {
+        revealedAnimEls.push({
+          el,
+          prevOpacity: el.style.opacity,
+          prevTransform: el.style.transform
+        });
+        el.style.opacity = '1';
+        if (cs.transform && cs.transform !== 'none') {
+          el.style.transform = 'none';
         }
       }
     }
+  }
+
+  function restoreScrollAnimations() {
+    for (const item of revealedAnimEls) {
+      try {
+        item.el.style.opacity = item.prevOpacity;
+        item.el.style.transform = item.prevTransform;
+      } catch {}
+    }
+    revealedAnimEls = [];
   }
 
   function restoreFixedAndSticky() {
@@ -168,10 +217,13 @@
 
     html.style.scrollBehavior = 'auto';
 
-    if (hideScrollbars) {
-      const style = document.createElement('style');
-      style.id = '__snapscroll_hide_scroll__';
-      style.textContent = `
+    // Always inject temporary capture stylesheet: instant scroll & pause CSS transitions
+    const style = document.createElement('style');
+    style.id = '__snapscroll_hide_scroll__';
+    style.textContent = `
+      html, body { scroll-behavior: auto !important; }
+      *, *::before, *::after { transition-duration: 0s !important; transition-delay: 0s !important; }
+      ${hideScrollbars ? `
         html::-webkit-scrollbar, body::-webkit-scrollbar, *::-webkit-scrollbar {
           display: none !important;
           width: 0 !important;
@@ -180,10 +232,10 @@
         html, body {
           scrollbar-width: none !important;
         }
-      `;
-      (document.head || html).appendChild(style);
-      savedState.styleEl = style;
-    }
+      ` : ''}
+    `;
+    (document.head || html).appendChild(style);
+    savedState.styleEl = style;
 
     return { ok: true, ...getPageMetrics() };
   }
@@ -193,12 +245,16 @@
       hideFixedAndSticky();
     }
     window.scrollTo({ top: y, left: 0, behavior: 'instant' });
+    // Notify scroll-reveal libraries (GSAP/Framer/Lenis/AOS) so elements update immediately
+    try { window.dispatchEvent(new Event('scroll')); } catch {}
+    revealScrollAnimations();
     return { ok: true, actualY: window.scrollY };
   }
 
   function cleanupPage() {
     removeProgressPill();
     restoreFixedAndSticky();
+    restoreScrollAnimations();
     if (savedState) {
       if (savedState.styleEl && savedState.styleEl.parentNode) {
         savedState.styleEl.parentNode.removeChild(savedState.styleEl);
