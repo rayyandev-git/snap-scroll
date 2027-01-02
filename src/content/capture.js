@@ -334,7 +334,12 @@
     // Unpin tall sticky scroll-story sections BEFORE measuring page height so height matches exact static flow!
     unpinLargeStickySections();
 
-    return { ok: true, ...getPageMetrics() };
+    const isAnimatedSite = !!(
+      unpinnedStickyEls.length > 0 ||
+      document.querySelector('.pin-spacer, [class*="pin-spacer"], #smooth-wrapper, [data-aos], [data-scroll], [data-reveal]')
+    );
+
+    return { ok: true, isAnimatedSite, ...getPageMetrics() };
   }
 
   function scrollToPosition(y, shouldHideSticky) {

@@ -135,7 +135,9 @@ async function handleFullPageCapture(options = {}) {
       throw new Error(info?.error || 'Could not measure page dimensions.');
     }
 
-    const { totalWidth, totalHeight, viewportWidth, viewportHeight, dpr } = info;
+    const { totalWidth, totalHeight, viewportWidth, viewportHeight, dpr, isAnimatedSite } = info;
+    // Animated GSAP/Framer/AOS sites need a gentle extra settle wait so cards & entrance physics finish loading
+    const effectiveDelay = isAnimatedSite ? Math.max(scrollDelay, 1050) : Math.max(scrollDelay, 500);
     const title = tab.title || 'Untitled Page';
     const maxScrollY = Math.max(0, totalHeight - viewportHeight);
 
@@ -181,8 +183,8 @@ async function handleFullPageCapture(options = {}) {
         hideSticky: hideSticky && i > 0
       });
 
-      // Wait for paint & lazy images + stay comfortably inside Chrome capture quota
-      await sleep(i === 0 ? Math.min(scrollDelay, 320) : Math.max(scrollDelay, 500));
+      // Wait for paint, lazy images & scroll-triggered entrance animations
+      await sleep(i === 0 ? (isAnimatedSite ? 550 : Math.min(scrollDelay, 320)) : effectiveDelay);
 
       if (state.cancelled) {
         throw new Error('CANCELLED');
@@ -190,7 +192,7 @@ async function handleFullPageCapture(options = {}) {
 
       // Hide floating pill strictly during screenshot frame so it never appears in output
       await chrome.tabs.sendMessage(tab.id, { type: 'SNAP_PILL_VISIBLE', visible: false }).catch(() => {});
-      await sleep(30);
+      await sleep(60);
       const dataUrl = await captureTabSafe(tab.windowId);
       await chrome.tabs.sendMessage(tab.id, { type: 'SNAP_PILL_VISIBLE', visible: true }).catch(() => {});
       // Broadcast live preview frame straight into the Popup scanner!
