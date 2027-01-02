@@ -9,6 +9,7 @@
 
   let savedState = null;
   let hiddenStickyEls = [];
+  let unpinnedStickyEls = [];
   let revealedAnimEls = [];
   let regionCleanup = null;
   let progressPill = null;
@@ -193,6 +194,59 @@
     revealedAnimEls = [];
   }
 
+  function unpinLargeStickySections() {
+    if (unpinnedStickyEls.length > 0) return;
+    const vh = window.innerHeight || 800;
+    const vw = window.innerWidth || 1200;
+    const all = document.querySelectorAll('*');
+    for (let i = 0; i < all.length; i++) {
+      const el = all[i];
+      if (!el || el.nodeType !== 1) continue;
+      if (el.id === '__snapscroll_progress_pill__') continue;
+      const tag = el.tagName;
+      if (tag === 'HTML' || tag === 'BODY') continue;
+      const cs = window.getComputedStyle(el);
+      if (cs.position !== 'sticky') continue;
+      const r = el.getBoundingClientRect();
+      // Large sticky/pinned scroll-story sections (e.g. "How a project actually moves", color-change slabs)
+      // Unpinning them during full-page capture renders each section EXACTLY ONCE instead of repeating 3x!
+      const isPinnedSection = r.height >= Math.min(260, vh * 0.42) && r.width >= vw * 0.45;
+      if (!isPinnedSection) continue;
+      const parent = el.parentElement;
+      const parentH = parent ? parent.getBoundingClientRect().height : 0;
+      const isTallWrapper = parentH >= r.height * 1.25;
+      unpinnedStickyEls.push({
+        el,
+        prevPosition: el.style.position,
+        prevTop: el.style.top,
+        parent: isTallWrapper ? parent : null,
+        prevParentHeight: isTallWrapper ? parent.style.height : '',
+        prevParentMinHeight: isTallWrapper ? parent.style.minHeight : ''
+      });
+      el.style.position = 'relative';
+      el.style.top = 'auto';
+      // Collapse artificial scroll-scrub runway height so no giant empty gap remains after the section!
+      if (isTallWrapper) {
+        parent.style.height = 'auto';
+        parent.style.minHeight = '0px';
+      }
+    }
+  }
+
+  function restoreUnpinnedStickySections() {
+    for (const item of unpinnedStickyEls) {
+      try {
+        item.el.style.position = item.prevPosition;
+        item.el.style.top = item.prevTop;
+        if (item.parent) {
+          item.parent.style.height = item.prevParentHeight;
+          item.parent.style.minHeight = item.prevParentMinHeight;
+        }
+      } catch {}
+    }
+    unpinnedStickyEls = [];
+  }
+
   function restoreFixedAndSticky() {
     for (const item of hiddenStickyEls) {
       try {
@@ -237,6 +291,9 @@
     (document.head || html).appendChild(style);
     savedState.styleEl = style;
 
+    // Unpin tall sticky scroll-story sections BEFORE measuring page height so height matches exact static flow!
+    unpinLargeStickySections();
+
     return { ok: true, ...getPageMetrics() };
   }
 
@@ -254,6 +311,7 @@
   function cleanupPage() {
     removeProgressPill();
     restoreFixedAndSticky();
+    restoreUnpinnedStickySections();
     restoreScrollAnimations();
     if (savedState) {
       if (savedState.styleEl && savedState.styleEl.parentNode) {
